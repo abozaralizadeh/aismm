@@ -1405,6 +1405,13 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   default 2 retries turned three 600s gateway timeouts into a 793s run that then tripped the
   breaker. At most `MAX_PARALLEL_IMAGES` (2) render at once per run (`state["_image_slots"]`), since
   the SDK calls tools in parallel and three high-quality images together are what timed out.
+  **A timeout can be about the PICTURE too** (`image_prompt_timed_out`, `STUCK_PROMPT_ADVICE`). On
+  the same instruction (2026-11-20, 11-23) every realistic photo of a child timed out at the gateway
+  (two ~230s cut-offs, so 460s per call) while the infographics beside it rendered in under 80s, and
+  the advice only ever came back on a refusal, so the agent resent "a 9-year-old girl in class"
+  until the run gave up. So a timeout after the run already rendered an image (`image_successes`) is
+  treated like a refusal: the advice, counted toward `MAX_SAFETY_REFUSALS`, never the outage breaker.
+  With nothing rendered yet a timeout still reads as the service being down.
 - **A transient Graph 5xx on CONTAINER creation is retried once** (`Instagram._create_container`,
   `_transient_graph`, `CONTAINER_RETRY_PAUSE`). Creating a container publishes nothing, so a second
   try is safe; `media_publish` is NOT retried (it may have posted, see `_find_recent_published`).

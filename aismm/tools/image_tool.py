@@ -107,6 +107,15 @@ SAFETY_ADVICE = (
     "of a symbolic scene still meets it."
 )
 
+STUCK_PROMPT_ADVICE = (
+    "This picture timed out twice while other images rendered fine this run, so the "
+    "service is up and the problem is THIS picture. A realistic photo of a child on a "
+    "health or mental-health topic is what has done this before: the service holds it "
+    "for review until the gateway gives up, and the same scene in other words hangs "
+    "again. Do not resend it. " + SAFETY_ADVICE.split("(usually the OUTPUT was "
+    "blocked, so the same idea in other words is refused again). ", 1)[-1]
+)
+
 
 def failure_kind(exc: Exception) -> str:
     """``safety``, ``timeout``, ``transient`` or ``other`` for one failed call."""
@@ -295,6 +304,7 @@ async def perform_generate_image(
     except Exception as exc:  # noqa: BLE001
         return _failure(state, kwargs, exc, "other")
 
+    state["image_successes"] = state.get("image_successes", 0) + 1
     ext = kwargs.get("output_format", "png")
     path = save_bytes(data, "jpg" if ext == "jpeg" else ext)
     asset = {"path": path, "kind": "image", "public_url": public_url(path),
@@ -319,6 +329,16 @@ def _failure(state: dict, kwargs: dict, exc: Exception, kind: str) -> dict:
         refusals = state["image_safety_refusals"] = state.get("image_safety_refusals", 0) + 1
         return {"error": "image_safety_rejected", "message": _short(exc),
                 "advice": SAFETY_ADVICE, "refusals_this_run": refusals}
+    if kind == "timeout" and state.get("image_successes", 0):
+        # Other images rendered this run, so the service works and this PICTURE is
+        # what hangs. Observed on "Sahar Psychologist Disorders" (2026-11-20 and
+        # 11-23): every realistic photo of a child timed out at the gateway (two
+        # 230s cut-offs each) while the infographics beside them rendered in under
+        # 80s. Counted with the safety refusals, never toward the outage breaker,
+        # which would stop the agent making the safer picture instead.
+        refusals = state["image_safety_refusals"] = state.get("image_safety_refusals", 0) + 1
+        return {"error": "image_prompt_timed_out", "message": _short(exc),
+                "advice": STUCK_PROMPT_ADVICE, "refusals_this_run": refusals}
     state["image_failures"] = state.get("image_failures", 0) + 1
     return {"error": "image_generation_failed", "message": _short(exc), "kind": kind}
 
@@ -385,6 +405,8 @@ def _make_generate_image(state: dict):
         hands, a place or a metaphor, calm and dignified. A refusal comes back
         as ``image_safety_rejected`` with advice: change what is shown, not just
         the words, because the same picture in other words is refused again.
+        Such a picture can also just hang: ``image_prompt_timed_out`` means the
+        service works (other images rendered) and this scene is the problem.
 
         Returns ``asset_path`` and ``public_url`` to pass to ``publish``.
         """

@@ -281,3 +281,20 @@ def test_refresh_run_metrics_none_when_platform_has_no_metrics_api(wired, monkey
     monkeypatch.setattr(orchestrator, "get_platform", lambda _p: platform)
     assert orchestrator.refresh_run_metrics(run.id, store) is None
     assert store.get_run(run.id).metrics == {}
+
+
+def test_x_out_of_credits_never_breaks_the_sweep(wired, monkeypatch):
+    """X answers 402 on every call once credits run out. That is billing, not a bug:
+    the sweep logs it, keeps the stored counters and carries on."""
+    store, _acct, run = wired
+    run.set_metrics({"likes": 5})
+    store.update_run(run)
+
+    class Broke(_BulkPlatform):
+        async def fetch_post_metrics_bulk(self, access_token, account, *, external_ids):
+            raise RuntimeError("X API 402: credits depleted, buy credits at console.x.com")
+
+    monkeypatch.setattr(orchestrator, "get_platform", lambda _p: Broke({}))
+    summary = orchestrator.refresh_metrics(store, max_age_days=30)
+    assert summary["updated"] == 0
+    assert store.get_run(run.id).metrics == {"likes": 5}

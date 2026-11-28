@@ -111,6 +111,28 @@ def test_a_second_timeout_counts_as_one_failure(images):
     assert len(calls) == 2 and state["image_failures"] == 1
 
 
+def test_a_picture_that_hangs_while_others_render_gets_advice_not_the_breaker(images):
+    """Sahar Psychologist Disorders, 2026-11-20 and 11-23: the infographics rendered,
+    every realistic photo of a child timed out twice at the gateway."""
+    script, calls = images
+    state = {}
+    assert _generate(state, quality="medium")["asset_path"]       # the service works
+    script.extend([GATEWAY_TIMEOUT, GATEWAY_TIMEOUT])
+    result = _generate(state, quality="medium")
+    assert result["error"] == "image_prompt_timed_out"
+    assert "child" in result["advice"] and "Do not resend" in result["advice"]
+    assert state.get("image_failures", 0) == 0                   # the breaker stays shut
+    assert state["image_safety_refusals"] == 1
+
+
+def test_timeouts_with_nothing_rendered_still_look_like_an_outage(images):
+    script, _calls = images
+    script.extend([GATEWAY_TIMEOUT, GATEWAY_TIMEOUT])
+    state = {}
+    assert _generate(state, quality="medium")["error"] == "image_generation_failed"
+    assert state["image_failures"] == 1
+
+
 def test_a_transient_error_is_retried_once_as_is(images):
     script, calls = images
     script.append(_Status(503, "Service Unavailable"))

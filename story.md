@@ -5,6 +5,33 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-11-28: The comic moved house, and the agent decided to wait
+
+**Symptom:** 28 Comicbook runs in a row failed in about 15 seconds each, without trying anything.
+
+**Cause:** GenBox, the site that publishes the daily comic, moved off Azure to sandboxes.live, and
+the old address started answering 403 on every page. The first run that hit the 403 did the
+careful thing and wrote into its own memory "do not retry the blocked URL until access changes".
+Every run after that read the memory, saw nothing had changed, and stopped. The new address served
+the same page the whole time. Nothing in the code named the old host: it lived in the instruction's
+brief and in the agent's memory, both in the database.
+
+**Fix:** a small script, dry run by default, that swaps the host in briefs, notes and memories and
+rewrites only the "wait for access" lines in the comic's memory, keeping the arc, the position and
+the list of what's already posted. Its first dry run caught it about to rewrite an unrelated
+memory that also mentioned a 403 (X billing), so now it only touches memories that name the old
+host.
+
+**Also this week:** a psychology account's realistic photos of children didn't get refused, they
+just hung until the gateway gave up, twice per attempt, while the infographics in the same run
+rendered in under a minute and a half. A timeout like that is about the picture, not the service,
+so it now gets the same "show an adult or a metaphor" advice a refusal does.
+
+**Takeaway for the post:** an agent with memory can talk itself into a permanent stop. "Don't retry
+until something changes" is reasonable, but the agent can't see the thing that changed.
+
+---
+
 ## 2026-11-19: Four instructions failing, four different reasons
 
 A sweep of a week of failed runs on the server turned up four separate problems, each with its
