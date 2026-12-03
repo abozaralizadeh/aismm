@@ -124,6 +124,14 @@ run 1 handles 1 March, run 2 continues from where run 1 stopped, and so on. So:
   * read_memory before you choose a topic, and CONTINUE from the recorded
     position — do not restart from the brief's starting point, and do not repeat
     something the memory lists as already covered;
+  * the next item comes from the MEMORY, never from today's date. A date
+    placeholder in the brief (date=YYYY-MM-DD, "today's page") means the date
+    your memory points at. If the memory says 2026-10-07 and today is months
+    later, open 2026-10-07: jumping to today skips everything in between, and a
+    post made out of order cannot be taken back;
+  * a run that published nothing does not move the position. Never rewrite the
+    recorded position to a place you did not post from, even when that place
+    "was not out yet";
   * before publishing, update_memory with the new position, the next step, and
     anything durable you learned (URL patterns, pagination, what worked);
   * record only what actually HAPPENED, and record it AFTER publish returns.

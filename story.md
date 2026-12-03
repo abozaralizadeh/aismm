@@ -5,6 +5,16 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-12-03: The agent read "today's page" literally
+
+The comic fix from last week worked a bit too well. The account was posting three episodes a day out of an archive that was two months behind, and it was doing fine: Letters at Low Orbit, episode 2 done, memory saying "next, 2026-10-07".
+
+Then the midnight run on Dec 2 read that memory and opened 2026-12-02 instead. Today's date. The page said "not out yet", so the agent rewrote its own position to 2026-12-01 and reported a failure. Nothing posted, no harm, you'd think. But the next run trusted that cursor, found a brand new arc, posted its intro, and from there the account was posting the newest comic while Letters at Low Orbit sat half finished.
+
+The brief kind of asked for it. It said "today's page" three times, and to a model "today" means today. The fix is boring: the brief now says the date comes from memory and is never today, a page that isn't out yet leaves the position alone, and the general prompt says the same for every instruction. The memory goes back to 2026-10-07.
+
+Lesson: a cursor is only as good as the rule that says who may move it. "Only a published post moves it" would have caught this.
+
 ## 2026-11-28: The comic moved house, and the agent decided to wait
 
 **Symptom:** 28 Comicbook runs in a row failed in about 15 seconds each, without trying anything.
