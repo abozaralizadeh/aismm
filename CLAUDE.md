@@ -1509,6 +1509,46 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   Swept at `scheduler.start()` — booting is exactly when they exist — plus a button on /runs and
   `cli runs [--apply]`. The sweep must never block the scheduler: its failure is logged and startup
   continues.
+- **An instruction that keeps failing for the SAME reason is tried once a day, not every slot**
+  ([stuck.py](aismm/stuck.py), wired in `orchestrator._run_one` + `_record_outcome`). Comicbook
+  failed 36 runs in six days over one 404 panel, every 4h, and nobody was told. `STREAK` (3) failures
+  in a row with the same reason mark the (instruction, account) pair stuck: ONE `NEEDS ATTENTION`
+  ERROR log line per streak (the app has no other notification channel and a paid one was ruled
+  out), a red badge on the Instructions list, overview and edit page, and scheduled fires skipped
+  except one probe per `PROBE_SECONDS` (24h). It resumes by itself: any run that does not fail
+  ends the streak, and so does an edit of the brief or note (`fingerprint`; the memory is left out
+  because the agent rewrites it every failed run). `manual=True` (Run now, CLI `post`) and a retry
+  always run; the **Resume** button clears it. "Same reason" is word overlap with a synonym map
+  (`same_reason`, `SAME_REASON` 0.35), measured on the 34 real panel-6 reasons (all ≥ 0.46): the
+  agent never words a failure the same way twice, and a false "different" resets the count so the
+  guard never fires, which is the costlier mistake. State lives in `account.meta["stuck_runs"]`
+  keyed by instruction id, re-read before every write. `_next_run_info` mirrors the skip
+  (`stuck_until`), same rule as the cooldown. Only a run that actually RAN is recorded; a fire the
+  orchestrator skipped is no evidence either way.
+- **A source item that is GONE is skipped, never waited for** (`browse_tool.perform_save_media` →
+  `error="missing_at_source"`). A 404/410 is asked twice (`_GONE_ATTEMPTS`) and then reported as
+  permanent, with `MISSING_ADVICE`: post what exists under the operator's grouping rules, put the
+  missing item's text in the caption as story text (never "the image is missing": that is a
+  post about the problem), record it as skipped, advance. A 5xx stays `download_failed`.
+  `browse_page` marks a 0x0 image with an address `broken` (loading is forced and waited for, so it
+  is a dead link). `state["missing_at_source"]` is recorded in CODE for two consumers:
+  `report_failure` defers ONCE (`missing_nudged`) when that is the only thing stopping the run, and
+  the position guard below lets the position move. The 2026-10-07 panel 6 and 2026-10-19 panel 1
+  links on the comic site have garbled UUIDs (the files exist under their real names): that is a
+  SandBox data problem, not ours.
+- **The recorded POSITION moves only when the run earned it** (`memory_tool.guard_position` /
+  `keep_position`). On 2026-12-02 a Comicbook run opened TODAY's page instead of its memory's date,
+  found "not out yet", posted nothing and rewrote POSITION to that date; the account then skipped
+  two months of story. In a `publish` run the first `POSITION:` / `CURRENT POSITION:` line (also
+  after an appended `[stamp]`) is put back unless `state["position_may_advance"]` (set by
+  `perform_publish` on live/staged/preview and on a CONFIRMED duplicate, never an unverified one)
+  or `missing_at_source`; the rest of the memory still saves and the tool says `position_kept`.
+  engage/outreach/auto are untouched (their "position" is how far they read). The post-run
+  compactor goes through `keep_position` too, since it is an LLM told to keep the line verbatim.
+  The dashboard writes the memory box only when it was EDITED (`memory_shown`,
+  `_save_memory_edit`): writing back an untouched box undid whatever a run saved while the page
+  was open. A hand edit that drops the POSITION line is saved but warned about: a one-line hand
+  edit on 2026-12-02 left the agent guessing, and it guessed today's page.
 - **A run has a wall-clock ceiling** (`settings.run_timeout_seconds`, default 2h, env
   `RUN_TIMEOUT_SECONDS`; `0` disables it). APScheduler runs jobs in a bounded
   pool with `max_instances=1`, so one run that never returns silences its instruction *permanently*

@@ -257,6 +257,49 @@ def test_operator_can_reset_the_memory_from_the_dashboard(store, instruction, mo
     assert store.get_state(instruction.id).memory == ""
 
 
+def _save_form(store, instruction, monkeypatch, **fields):
+    from aismm.dashboard import app as app_module
+
+    monkeypatch.setattr(app_module, "get_store", lambda: store)
+    app = app_module.create_app()
+    app.secret_key = "test"
+    data = {"id": instruction.id, "name": instruction.name, "brief": instruction.brief,
+            "schedule": "", "publish_mode": "dry_run", "media_pref": "auto", "note": "",
+            **fields}
+    return app.test_client().post("/instructions", data=data, follow_redirects=True)
+
+
+def test_an_untouched_memory_box_does_not_undo_a_run(store, instruction, monkeypatch):
+    """The page was opened at panel 3; a run posted panel 4 meanwhile; the operator
+    then saved the form to change the note. Writing the box back would roll the
+    position back to panel 3 and the next run would post panel 4 again."""
+    shown = "POSITION: 2026-10-07 panels 1 to 3 published"
+    store.set_memory(instruction.id, "POSITION: 2026-10-07 panels 4 to 6 published")
+    _save_form(store, instruction, monkeypatch, note="be nicer",
+               memory=shown.replace("\n", "\r\n"), memory_shown=shown)
+    assert store.get_state(instruction.id).memory == \
+        "POSITION: 2026-10-07 panels 4 to 6 published"
+
+
+def test_an_edited_memory_box_is_saved(store, instruction, monkeypatch):
+    shown = "POSITION: 2026-12-01 jumped ahead"
+    store.set_memory(instruction.id, shown)
+    _save_form(store, instruction, monkeypatch,
+               memory="POSITION: 2026-10-06 Episode 2 panels 4 to 6 published",
+               memory_shown=shown)
+    assert "2026-10-06" in store.get_state(instruction.id).memory
+
+
+def test_a_hand_edit_that_drops_the_position_is_warned_about(store, instruction, monkeypatch):
+    """2026-12-02: a one-line hand edit left the agent guessing, and it guessed today."""
+    shown = "ARC: Letters at Low Orbit\nPOSITION: 2026-10-06 Episode 2 panels 4 to 6"
+    store.set_memory(instruction.id, shown)
+    page = _save_form(store, instruction, monkeypatch,
+                      memory="Letters at low orbit episode 2 panels 4 to 6 posted",
+                      memory_shown=shown).get_data(as_text=True)
+    assert "no POSITION line" in page
+
+
 # --- runs page ------------------------------------------------------------------- #
 
 def test_runs_page_links_each_run_to_its_instruction(store, instruction, monkeypatch):

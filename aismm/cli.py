@@ -259,7 +259,7 @@ def cmd_post(args) -> int:
             return 1
         print(orchestrator.run_single(instr, acct))
     else:
-        results = orchestrator.run_instruction(instr.id)
+        results = orchestrator.run_instruction(instr.id, manual=True)
         for r in results:
             print(r)
     return 0

@@ -13,7 +13,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import cooldown, engagement_ledger, logging_setup, publish_ledger, tokens
+from . import cooldown, engagement_ledger, logging_setup, publish_ledger, stuck, tokens
 from .async_clients import close_loop_clients
 from .config import settings
 from .agent import run_for_account
@@ -122,8 +122,12 @@ class _LockHeartbeat:
         return False
 
 
-def run_instruction(instruction_id: str) -> list[dict]:
-    """Execute an instruction against all its selected accounts. Returns per-account results."""
+def run_instruction(instruction_id: str, *, manual: bool = False) -> list[dict]:
+    """Execute an instruction against all its selected accounts. Returns per-account results.
+
+    ``manual`` is a human pressing Run now: it runs even when the instruction is
+    marked stuck (see :mod:`aismm.stuck`), since a person is asking for it.
+    """
     store = get_store()
     instruction = store.get_instruction(instruction_id)
     if not instruction:
@@ -139,13 +143,13 @@ def run_instruction(instruction_id: str) -> list[dict]:
         if not account:
             logger.warning("Instruction %s references missing account %s", instruction.name, account_id)
             continue
-        results.append(_run_one(instruction, account, store))
+        results.append(_run_one(instruction, account, store, manual=manual))
     return results
 
 
 def run_single(instruction: Instruction, account: Account) -> dict:
     """Run one (instruction, account) pair directly (used by the CLI 'post' command)."""
-    return _run_one(instruction, account, get_store())
+    return _run_one(instruction, account, get_store(), manual=True)
 
 
 def republish_run(run_id: str, caption: str = "") -> dict:
@@ -550,8 +554,26 @@ def task_unsupported_reason(task: InstructionTask, caps) -> str:
     return ""
 
 
+def _stuck_note(store, instruction) -> str:
+    try:
+        return store.get_state(instruction.id).note or ""
+    except Exception:  # noqa: BLE001 - a missing side row is just "no note"
+        return ""
+
+
+def _record_outcome(store, instruction, account, run, status: str = "",
+                    reason: str = "") -> None:
+    """Feed the finished run to the stuck guard (never raises)."""
+    if not status:
+        final = store.get_run(run.id) or run
+        status = getattr(final.status, "value", final.status)
+        reason = final.error or ""
+    note = _stuck_note(store, instruction) if status == "failed" else ""
+    stuck.record(store, instruction, account, status, reason, note=note)
+
+
 def _run_one(instruction: Instruction, account: Account, store,
-             prompt_override: str = "") -> dict:
+             prompt_override: str = "", *, manual: bool = False) -> dict:
     # Cheapest guard first: a platform that structurally cannot do this task is
     # skipped (like a cooldown), never run to a hard failure. A MIXED outreach
     # instruction then still runs on X and skips Instagram, rather than logging one
@@ -572,6 +594,17 @@ def _run_one(instruction: Instruction, account: Account, store,
                        instruction.name, account.handle or account.external_id, waiting)
         return {"account_id": account.id, "status": "skipped",
                 "reason": "rate_limited", "retry_in": waiting}
+
+    # An instruction that keeps failing for the same reason is not retried every
+    # slot: one probe a day until it runs cleanly or the operator changes it. A
+    # person asking (Run now, a retry) always gets a run.
+    if not (manual or prompt_override) and stuck.is_stuck(account, instruction.id):
+        waiting = stuck.skip_reason(instruction, account, note=_stuck_note(store, instruction))
+        if waiting:
+            logger.warning("Skipping %s / %s, it %s", instruction.name,
+                           account.handle or account.external_id, waiting)
+            return {"account_id": account.id, "status": "skipped",
+                    "reason": "stuck", "detail": waiting}
 
     lock_key = f"instr:{instruction.id}:acct:{account.id}"
     if not store.acquire_lock(lock_key, ttl_seconds=_LOCK_TTL):
@@ -596,6 +629,7 @@ def _run_one(instruction: Instruction, account: Account, store,
         result["account_id"] = account.id
         logger.info("RUN DONE  %s | %.1fs | %s",
                     run.id[:8], time.monotonic() - started, result)
+        _record_outcome(store, instruction, account, run)
         return result
     except TimeoutError:
         message = (f"Run exceeded {RUN_TIMEOUT_SECONDS}s and was abandoned. Something it "
@@ -607,6 +641,7 @@ def _run_one(instruction: Instruction, account: Account, store,
         run.status = RunStatus.failed
         run.error = message
         store.update_run(run)
+        _record_outcome(store, instruction, account, run, "failed", message)
         return {"account_id": account.id, "status": "failed", "error": message}
     except Exception as exc:  # noqa: BLE001
         # An LLM-provider failure (Azure/APIM 5xx, timeout, 429, bad key) arrives
@@ -621,6 +656,7 @@ def _run_one(instruction: Instruction, account: Account, store,
         run.error = message
         run.log = (run.log + "\nFAILED: " + message).strip()
         store.update_run(run)
+        _record_outcome(store, instruction, account, run, "failed", message)
         return {"account_id": account.id, "status": "failed", "error": message}
     finally:
         store.release_lock(lock_key)

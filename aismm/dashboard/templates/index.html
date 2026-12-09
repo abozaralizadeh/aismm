@@ -236,7 +236,8 @@
       <li>
         <span class="up-when">{{ u.at.strftime('%a %H:%M') }}</span>
         <a class="up-name" href="{{ url_for('edit_instruction', instruction_id=u.instruction.id) }}">{{ u.instruction.name }}</a>
-        {% if u.info.skipped %}<span class="badge badge-off small">cooling</span>{% endif %}
+        {% if u.info.stuck %}<span class="badge badge-failed small">needs attention</span>
+        {% elif u.info.skipped %}<span class="badge badge-off small">cooling</span>{% endif %}
       </li>
       {% endfor %}
     </ul>

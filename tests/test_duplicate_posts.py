@@ -671,6 +671,24 @@ def test_the_stale_entry_is_removed_not_just_ignored(deletable):
     assert len(entries) == 1, "the dead entry should be gone, replaced by the new one"
 
 
+def test_a_deleted_three_panel_carousel_goes_out_again_in_order(deletable):
+    """Comicbook, December: seven out-of-order posts were deleted by hand, most of
+    them three-panel carousels. Every item of such a post is in the ledger, so the
+    guard has to clear ALL of them, one existence check each, and let the same
+    carousel publish again when the archive reaches that date."""
+    run_publish, fake, account, store = deletable
+    panels = [b"\xff\xd8\xff" + f"wind-ep7-panel-{n}".encode() * 64 for n in (1, 2, 3)]
+    assert run_publish(panels)["status"] == "published"
+    assert len((store.get_account(account.id).meta or {})[publish_ledger.META_KEY]) == 3
+
+    fake["on_account"].clear()                    # deleted in the Instagram app
+    again = run_publish(panels)
+    assert again["status"] == "published"
+    assert len(fake["calls"]) == 2
+    entries = (store.get_account(account.id).meta or {})[publish_ledger.META_KEY]
+    assert len(entries) == 3, "the three dead entries are replaced by the three new ones"
+
+
 def test_a_post_that_is_still_live_is_still_refused(deletable):
     """The guard must not weaken for posts that really are there."""
     run_publish, fake, _account, _store = deletable

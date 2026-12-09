@@ -17,6 +17,7 @@ run, where an LLM call is allowed.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 
 from agents import function_tool
@@ -28,6 +29,65 @@ logger = logging.getLogger("aismm.tools.memory")
 # Guard rail: one tool call can't blow the memory up beyond what the next
 # kickoff can carry. The post-run compactor handles gradual growth.
 MAX_MEMORY_CHARS = 20_000
+
+
+# The line a sequential instruction keeps its place on ("POSITION: 2026-10-06
+# Episode 2 panels 4 to 6 published", "CURRENT POSITION: ..."), also when an
+# appended entry put its "[timestamp]" in front of it.
+_POSITION = re.compile(r"^[ \t]*(?:\[[^\]\n]*\][ \t]*)?(?:CURRENT[ \t]+)?POSITION[ \t]*:.*$",
+                       re.IGNORECASE | re.MULTILINE)
+
+
+def keep_position(old: str, new: str) -> str:
+    """``new`` with ``old``'s POSITION line put back (returns ``new`` when it matches).
+
+    The first POSITION line goes back to what it was; any other one (an appended
+    "POSITION: ...") is dropped, since a reader takes the last. No recorded
+    position in ``old`` means there is nothing to keep.
+    """
+    before = _POSITION.search(old or "")
+    if not before:
+        return new
+    original = before.group(0).strip()
+    found = list(_POSITION.finditer(new))
+    if found and all(m.group(0).strip() == original for m in found):
+        return new
+    if not found:
+        return before.group(0) + "\n" + new
+    first = found[0]
+    rest = _POSITION.sub("", new[first.end():])
+    return new[:first.start()] + before.group(0) + re.sub(r"\n{3,}", "\n\n", rest)
+
+
+def guard_position(state: dict, old: str, new: str) -> tuple[str, str]:
+    """Keep the recorded position unless this run earned the right to move it.
+
+    On 2026-12-02 a Comicbook run opened today's page instead of the date in its
+    memory, found "not out yet", posted nothing, and rewrote POSITION to that
+    date. Every later run trusted it and the account jumped two months of story.
+    The prompt now forbids that, but a position is the one thing in the memory a
+    wrong write cannot be recovered from, so it is held in CODE as well: in a
+    publish run, the POSITION line changes only after ``publish`` recorded a
+    post (live, staged or previewed) or confirmed the item was already live, or
+    after ``save_media`` found an item missing at its source (skipping that is
+    the point). Everything else in the memory is the agent's to rewrite.
+
+    Returns ``(text_to_save, note)``; ``note`` is "" when nothing was changed.
+    """
+    task = getattr(getattr(state.get("instruction"), "task_type", ""), "value",
+                   getattr(state.get("instruction"), "task_type", ""))
+    if task != "publish":
+        return new, ""          # engage/outreach/auto keep a position that is not a post
+    if state.get("position_may_advance") or state.get("missing_at_source"):
+        return new, ""
+    kept = keep_position(old, new)
+    if kept == new:
+        return new, ""
+    return kept, (
+        "Saved, but the POSITION line was kept as it was: this run has not published "
+        "anything, and only a published (or staged, or confirmed already-live) item moves "
+        "the position. Put what you tried and what to do next on the other lines. The "
+        "date you work on comes from the memory, never from today's date.")
 
 
 def _stamp() -> str:
@@ -61,6 +121,12 @@ async def perform_update_memory(state: dict, memory: str, append: bool = False) 
         existing = store.get_state(instruction.id).memory
         text = f"{existing}\n\n[{_stamp()}] {text}".strip()
 
+    previous = store.get_state(instruction.id).memory or ""
+    text, position_note = guard_position(state, previous, text)
+    if position_note:
+        logger.warning("Kept the recorded position for instruction %s: the run tried to "
+                       "move it without publishing", instruction.id)
+
     truncated = False
     if len(text) > MAX_MEMORY_CHARS:
         # Keep the TAIL: the newest entries carry the current position.
@@ -71,7 +137,10 @@ async def perform_update_memory(state: dict, memory: str, append: bool = False) 
     state["memory_written"] = True
     logger.info("Memory updated for instruction %s (%d chars%s)",
                 instruction.id, len(text), ", truncated" if truncated else "")
-    return {"status": "saved", "chars": len(record.memory), "truncated": truncated}
+    result = {"status": "saved", "chars": len(record.memory), "truncated": truncated}
+    if position_note:
+        result["position_kept"] = position_note
+    return result
 
 
 def _make_read_memory(state: dict):

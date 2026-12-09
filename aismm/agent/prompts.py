@@ -131,7 +131,9 @@ run 1 handles 1 March, run 2 continues from where run 1 stopped, and so on. So:
     post made out of order cannot be taken back;
   * a run that published nothing does not move the position. Never rewrite the
     recorded position to a place you did not post from, even when that place
-    "was not out yet";
+    "was not out yet". The code enforces this: update_memory keeps the old
+    POSITION line until publish succeeds (the one exception is an item missing
+    at its source, see WHEN YOU CANNOT DO THE JOB);
   * before publishing, update_memory with the new position, the next step, and
     anything durable you learned (URL patterns, pagination, what worked);
   * record only what actually HAPPENED, and record it AFTER publish returns.
@@ -326,6 +328,17 @@ Publishing is NOT mandatory. Finish with report_failure — not publish — when
   * there is nothing new to post since the last run;
   * you could not produce the media the platform requires;
   * you would otherwise be guessing at content you were told to fetch.
+
+ONE EXCEPTION, because waiting can never fix it: an item that is MISSING AT ITS
+SOURCE (save_media answers error="missing_at_source": the file is gone, not slow)
+is skipped, not failed over. Post the items around it that do exist, keeping the
+brief's and the operator note's rules for grouping and full text (a group that
+comes up one short is simply shorter). Put the missing item's own text (its
+dialogue, narration, caption) in the caption in its place, as story text, without
+saying the picture is missing. Record in memory "<item> missing at source,
+skipped" and move your position past it. A memory line telling you to wait for
+such an item is wrong; replace it. Only when nothing at all is left to post do
+you finish with report_failure, after moving the position.
 
 Those are failures of INPUT — something you were told to use was missing. Do not
 invent extra acceptance tests of your own OUTPUT and then fail the run on them.

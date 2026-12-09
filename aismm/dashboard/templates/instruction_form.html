@@ -3,6 +3,22 @@
 {% block content %}
 <h1>{{ "Edit" if instruction else "New" }} instruction</h1>
 
+{% if instruction and next_run and next_run.stuck %}
+<div class="flash flash-warning">
+  <strong>Needs attention: this instruction keeps failing for the same reason.</strong>
+  {% for s in next_run.stuck %}
+    <div>{{ s.handle }}: {{ s.count }} failures in a row{% if s.since %} since
+      {{ s.since.strftime('%Y-%m-%d %H:%M') }} UTC{% endif %}. Last reason: {{ s.reason }}</div>
+  {% endfor %}
+  Scheduled runs are skipped except one try a day. It goes back to normal by itself after a
+  clean run, or as soon as you change the brief or the note. <em>Run now</em> always runs.
+  <form method="post" action="{{ url_for('resume_instruction', instruction_id=instruction.id) }}"
+        style="display:inline">
+    <button class="btn small">Resume now</button>
+  </form>
+</div>
+{% endif %}
+
 {# On an EDIT page the attachments are managed with their own POST routes, so they
    can't live inside the settings form. Folded away at the top keeps them BEFORE
    the Save button (not orphaned after it) without pushing Name/Task/Brief down. #}
@@ -450,7 +466,11 @@
               <strong>Reads as:</strong> {{ schedule_readback }}
               {% if instruction and next_run and next_run.at %}
                 <br><strong>Next run:</strong> {{ next_run.at.strftime('%Y-%m-%d %H:%M') }} UTC
-                {% if next_run.skipped %}
+                {% if next_run.skipped and next_run.stuck_until %}
+                  <br><span class="muted">It keeps failing for the same reason, so scheduled
+                  fires before {{ next_run.stuck_until.strftime('%Y-%m-%d %H:%M') }} UTC are
+                  skipped.</span>
+                {% elif next_run.skipped %}
                   <br><span class="muted">Publishing is paused for this account until
                   {{ next_run.blocked_until.strftime('%Y-%m-%d %H:%M') }} UTC (platform rate
                   limit), so any scheduled fire before then is skipped without posting.</span>
@@ -728,6 +748,10 @@
       {% if state and state.memory %}
       <label>Agent memory <span class="muted small">— written by the agent, carried into the next run</span>
         <textarea name="memory" rows="8" class="mono small">{{ state.memory }}</textarea>
+        {# What this page showed, so a save only writes the memory when it was
+           EDITED here. Writing back an untouched box undid whatever a run saved
+           while the page was open, position included. #}
+        <input type="hidden" name="memory_shown" value="{{ state.memory }}">
         <span class="hint">
           Where the agent got to and what it plans next. Edit to correct a wrong position, or empty it
           to make the instruction start over.

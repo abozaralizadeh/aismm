@@ -28,6 +28,25 @@ logger = logging.getLogger("aismm.tools.failure")
 async def perform_report_failure(state: dict, reason: str, details: str = "",
                                  next_step: str = "") -> dict:
     """Record a run as failed with the agent's own diagnosis."""
+    missing = state.get("missing_at_source") or []
+    if missing and not state.get("missing_nudged") and not _published(state):
+        # The one failure that retrying can never fix. Comicbook failed 36 runs in
+        # a row over one 404 panel because its own memory said "wait for it". Asked
+        # ONCE: when nothing else is left to post, failing is still the answer.
+        state["missing_nudged"] = True
+        logger.info("report_failure deferred once: %d item(s) are missing at source",
+                    len(missing))
+        return {"status": "not_recorded",
+                "message": (
+                    f"Not recorded yet. {len(missing)} item(s) you need are missing at "
+                    f"their source ({', '.join(missing[:3])}), and they will still be "
+                    f"missing next run, so failing now only repeats this run forever. "
+                    f"Post the items that exist (keep the brief's and operator note's "
+                    f"grouping rules for what is left), carry the missing item's text in "
+                    f"the caption, record it in memory as missing at the source and "
+                    f"skipped, and advance your position past it. If nothing at all is "
+                    f"left to post, update the memory the same way and call "
+                    f"report_failure again: it will be recorded then.")}
     run = state["run"]
     store = state["store"]
     instruction = state["instruction"]
@@ -54,6 +73,11 @@ async def perform_report_failure(state: dict, reason: str, details: str = "",
     return {"status": "failed",
             "message": "Run recorded as failed. Nothing was published — this is the correct "
                        "outcome when the instruction cannot be carried out."}
+
+
+def _published(state: dict) -> bool:
+    result = state.get("result") or {}
+    return bool(result.get("url") or result.get("staged_id"))
 
 
 def _make_report_failure(state: dict):

@@ -92,7 +92,8 @@ def test_html_is_not_saved_as_media(monkeypatch, tmp_path):
 
 
 def test_download_error_is_reported_not_raised(monkeypatch, tmp_path):
-    result, _ = _save_media(monkeypatch, tmp_path, status=404)
+    # A 5xx is a failed attempt; a 404 is something else (test_missing_source.py).
+    result, _ = _save_media(monkeypatch, tmp_path, status=500)
     assert result["error"] == "download_failed"
 
 

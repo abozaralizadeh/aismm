@@ -1660,6 +1660,33 @@ platform is still blocking, posting again now is exactly what extends the block.
 is deliberately kept**, so a refusal right after clearing resumes the escalation (2h, 4h, …) instead
 of restarting at 60 minutes — otherwise a clear-then-refused loop would never back off at all.
 
+#### "Needs attention": an instruction that keeps failing for the same reason
+
+If an instruction fails **3 times in a row for the same reason** on an account, retrying every slot
+won't change the answer. So:
+
+- one `NEEDS ATTENTION` line goes to the service log (once per streak, not once per run) and the
+  instruction gets a red **needs attention** badge on the Instructions list, the overview and its
+  edit page, with the reason;
+- scheduled fires are skipped except **one try a day**, and *Next run* shows that try;
+- it goes back to normal **by itself** as soon as a run doesn't fail, or when you edit the brief or
+  the note. **Run now** always runs, and a **Resume** button clears it straight away.
+
+"Same reason" is judged by the words in the failure message, since the agent never words a failure
+the same way twice. Find the alerts with:
+
+```bash
+journalctl -u aismm.service | grep "NEEDS ATTENTION"
+```
+
+### When a source item is missing for good
+
+If `save_media` gets a 404 or 410 twice for a file (a comic panel whose link is broken at the
+source, say), it reports `missing_at_source` instead of a normal download failure. The agent then
+posts the items that do exist (your grouping rules still apply, a group is just one shorter), puts
+the missing item's text in the caption, records it in memory as skipped and moves on. Waiting
+would never fix it.
+
 ### Which tools an instruction may use
 
 Every registered tool is available by default. The instruction form has a **Tools the agent may

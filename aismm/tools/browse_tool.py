@@ -570,6 +570,10 @@ async def perform_browse_page(state: dict, url: str, scroll: bool = True,
         }
         if image.get("id"):
             item["element_id"] = image["id"]
+        if not item["width"] and not item["height"] and absolute != url:
+            # Loading was forced and waited for, so a 0x0 image with an address is
+            # one the browser could not load: a dead link, not a slow one.
+            item["broken"] = True
         if clicked and _revealed(image):
             item["revealed_by_click"] = (f"{clicked} ({click_label})" if click_label
                                          else clicked)
@@ -611,6 +615,12 @@ async def perform_browse_page(state: dict, url: str, scroll: bool = True,
         "images": kept,
         "videos": video_urls,
     }
+    broken = [i.get("alt") or i["url"] for i in kept if i.get("broken")]
+    if broken:
+        result["broken_images"] = (
+            f"The browser could not load {len(broken)} image(s) on this page: "
+            f"{', '.join(broken[:10])}. save_media will tell you whether each is really "
+            f"gone (missing_at_source) or just failed this time.")
     if click:
         result["clicked"] = clicked
         if clicked and not any("revealed_by_click" in i for i in kept):
@@ -672,20 +682,53 @@ def _make_browse_page(state: dict):
     return browse_page
 
 
+# A 404 or 410 that is still there on the second try is an answer, not a hiccup.
+_GONE_STATUSES = (404, 410)
+_GONE_ATTEMPTS = 2
+_GONE_PAUSE_SECONDS = 2.0
+
+MISSING_ADVICE = (
+    "This file does not exist at its source: the address answered {status} on {attempts} "
+    "tries, so the next run will get the same answer. Do not wait for it and do not "
+    "fail the run over it. Post the items that DO exist, keeping the brief's and the "
+    "operator note's rules for grouping and text. Include this item's text (its "
+    "dialogue, caption or description) in the post where the item would have been, so "
+    "the story stays whole. Then record in memory that it was missing at the source and "
+    "skipped, and move your position past it.")
+
+
 async def perform_save_media(state: dict, url: str) -> dict:
     """Download one image/video into the assets dir (extracted for testability)."""
     ok, why = is_public_url(url)
     if not ok:
         return {"error": "url_not_allowed", "message": why}
-    try:
-        async with httpx.AsyncClient(timeout=120, follow_redirects=True) as client:
-            resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0 (AISMM)"})
-            resp.raise_for_status()
-            content_type = resp.headers.get("content-type", "").split(";")[0].strip().lower()
-            data = resp.content
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("save_media failed for %s: %s", url, exc)
-        return {"error": "download_failed", "message": f"{type(exc).__name__}: {exc}"}
+    status = None
+    for attempt in range(1, _GONE_ATTEMPTS + 1):
+        try:
+            async with httpx.AsyncClient(timeout=120, follow_redirects=True) as client:
+                resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0 (AISMM)"})
+                status = resp.status_code
+                if status in _GONE_STATUSES and attempt < _GONE_ATTEMPTS:
+                    await asyncio.sleep(_GONE_PAUSE_SECONDS)
+                    continue
+                if status in _GONE_STATUSES:
+                    break
+                resp.raise_for_status()
+                content_type = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+                data = resp.content
+                break
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("save_media failed for %s: %s", url, exc)
+            return {"error": "download_failed", "message": f"{type(exc).__name__}: {exc}"}
+    if status in _GONE_STATUSES:
+        # Recorded in CODE: the memory guard lets a position move past an item that
+        # is gone for good, and report_failure asks once before giving up over it.
+        state.setdefault("missing_at_source", []).append(url)
+        logger.warning("save_media: %s answered %s on %d tries, missing at source",
+                       url, status, _GONE_ATTEMPTS)
+        return {"error": "missing_at_source", "permanent": True, "status": status,
+                "url": url,
+                "message": MISSING_ADVICE.format(status=status, attempts=_GONE_ATTEMPTS)}
 
     kind, ext, how = sniff_media(data, content_type, url)
     if not kind:
@@ -719,6 +762,11 @@ def _make_save_media(state: dict):
 
         Only real image/video responses are kept — an HTML page or a PDF is
         rejected rather than saved as a broken asset.
+
+        ``error="missing_at_source"`` means the file is gone at its source (404 or
+        410 on repeated tries), not that this attempt failed. Do not wait for it:
+        post what exists, carry the missing item's text, and move on. The
+        ``message`` says how.
         """
         return await perform_save_media(state, url)
 

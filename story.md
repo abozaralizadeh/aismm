@@ -5,6 +5,16 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-12-09: Six days of asking for the same missing picture
+
+After the reset the comic went back on track for exactly one post. Then Letters at Low Orbit, episode 3, panel 6. The page lists it, the browser shows a blank 0x0 box, and the download is a 404. The agent tried, failed, and wrote into its own memory "keep panels 4 to 6 together, don't post 4 and 5 without 6". Every four hours for six days it read that, tried again, and failed again. 36 runs. Nobody got told.
+
+The funny part is that the picture was never gone. It's sitting in blob storage, 3 MB, right where it was made. The comic page just links to it with a UUID whose second half is made up. Somewhere in the comic generator a model copied a long filename by hand and got it wrong. I scanned all 211 dates and found one more like it, panel 1 on 2026-10-19. That fix belongs to the comic, not to this app.
+
+But this app shouldn't fall over because a source has one broken link, so three things changed. A file that answers 404 twice now comes back as "missing at source", and the agent is told to post what exists, keep the missing panel's words in the caption and move on. An instruction that fails three times in a row for the same reason stops retrying every slot: one alert, a red badge, one try a day, and it comes back by itself when something changes. And the agent can no longer move its own bookmark on a run that posted nothing. The code puts the old position back. That's the bug from last week, closed for good this time.
+
+Lesson: an agent will follow its own notes off a cliff. Anything it writes about where it is or what it's waiting for needs a check that isn't the agent.
+
 ## 2026-12-03: The agent read "today's page" literally
 
 The comic fix from last week worked a bit too well. The account was posting three episodes a day out of an archive that was two months behind, and it was doing fine: Letters at Low Orbit, episode 2 done, memory saying "next, 2026-10-07".

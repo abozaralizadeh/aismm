@@ -84,6 +84,10 @@ async def maybe_compact(instruction_id: str, store, *, model=None) -> bool:
         logger.warning("Memory compaction failed for %s (memory kept as-is): %s",
                        instruction_id, exc)
         return False
+    # The summarizer is TOLD to keep the position verbatim; this makes sure. A
+    # reworded cursor is how a sequence skips or repeats.
+    from ..tools.memory_tool import keep_position
+    compacted = keep_position(memory, compacted)
     if len(compacted) >= len(memory):
         logger.info("Memory compaction for %s produced no saving; keeping original",
                     instruction_id)

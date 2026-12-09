@@ -86,12 +86,21 @@
              is the question actually being asked of this column. #}
           {% set soon = time_until(nr.at) %}
           {% if soon %}<div class="muted nowrap">{{ soon }}</div>{% endif %}
-          {% if nr.skipped %}
+          {% if nr.skipped and nr.stuck_until %}
+            <div class="muted">next try after {{ nr.stuck_until.strftime('%H:%M') }} UTC, earlier
+              fires are skipped</div>
+          {% elif nr.skipped %}
             <div class="muted">publishing paused until
               {{ nr.blocked_until.strftime('%H:%M') }} UTC — earlier fires are skipped</div>
           {% endif %}
         {% elif i.schedule %}<span class="muted">not scheduled</span>
         {% else %}<span class="muted">—</span>{% endif %}
+        {% if nr and nr.stuck %}
+          {# One reason failing again and again: shown here because the app has no
+             other way to tell anyone. See aismm/stuck.py. #}
+          <div class="badge badge-failed"
+               title="{% for s in nr.stuck %}{{ s.handle }}: {{ s.count }} failures in a row. {{ s.reason }}{% if not loop.last %} | {% endif %}{% endfor %}">needs attention</div>
+        {% endif %}
       </td>
       <td><span class="badge badge-{{ i.publish_mode.value }}">{{ i.publish_mode.value }}</span></td>
       <td class="small">{{ i.media_pref.value }}</td>
@@ -107,6 +116,11 @@
         <form method="post" action="{{ url_for('run_instruction_now', instruction_id=i.id) }}">
           <button class="btn small">Run now</button>
         </form>
+        {% if nr and nr.stuck %}
+        <form method="post" action="{{ url_for('resume_instruction', instruction_id=i.id) }}">
+          <button class="btn small" title="Put it back on its normal schedule now">Resume</button>
+        </form>
+        {% endif %}
         {% if nr and nr.cooling %}
         <form method="post" action="{{ url_for('clear_instruction_cooldown', instruction_id=i.id) }}"
               onsubmit="return confirm('Lift the publishing cooldown for {{ nr.cooling|map(attribute='handle')|join(', ') }}?\n\nThe platform refused for volume reasons. If it is still blocking, posting again now can extend the block — and the next refusal will pause for longer, not reset.');">

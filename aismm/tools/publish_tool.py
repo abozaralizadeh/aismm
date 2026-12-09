@@ -326,6 +326,7 @@ async def perform_publish(state: dict, caption: str, asset_path: str = "",
         run.log = (run.log + f"\nDRY-RUN staged {kind} post.").strip()
         store.update_run(run)
         state["result"] = {"mode": "dry_run", "staged_id": staged.id, "kind": kind}
+        state["position_may_advance"] = True
         return {"status": "staged", "mode": "dry_run", "staged_id": staged.id,
                 "message": "Prepared a dry-run preview. Nothing was published; see the dashboard."}
 
@@ -337,6 +338,7 @@ async def perform_publish(state: dict, caption: str, asset_path: str = "",
         run.log = (run.log + f"\nQueued {kind} post for approval.").strip()
         store.update_run(run)
         state["result"] = {"mode": "approval", "staged_id": staged.id, "kind": kind}
+        state["position_may_advance"] = True
         return {"status": "pending_approval", "mode": "approval", "staged_id": staged.id,
                 "message": "Queued for approval. It publishes when approved in the dashboard."}
 
@@ -391,6 +393,10 @@ async def perform_publish(state: dict, caption: str, asset_path: str = "",
         store.update_run(run)
         state["result"] = {"mode": "live", "error": message, "duplicate": True,
                            "url": already.get("url", "")}
+        if confirmed:
+            # Still live on the account, so that item IS done and the position
+            # may move past it. An unverified hit must leave the position alone.
+            state["position_may_advance"] = True
         return {"error": "already_published", "message": message,
                 "published_at": already.get("at", ""), "url": already.get("url", "")}
 
@@ -492,6 +498,7 @@ async def perform_publish(state: dict, caption: str, asset_path: str = "",
     store.update_run(run)
     state["result"] = {"mode": "live", "url": result.url, "kind": kind,
                        **({"reconciled": True} if reconciled else {})}
+    state["position_may_advance"] = True
     return {"status": "published", "mode": "live", "url": result.url,
             **({"note": f"Instagram reported {publish_error!r} but the post IS live."}
                if reconciled else {}),

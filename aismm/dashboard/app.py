@@ -24,8 +24,8 @@ from werkzeug.utils import secure_filename
 
 from ..config import YOUTUBE_PRIVACY_CHOICES, settings
 from ..assets import browser_url, public_url
-from .. import (attachments, cooldown, data_deletion, llm_access, schedules, tokens,
-               video_style, workspaces)
+from .. import (attachments, cooldown, data_deletion, llm_access, schedules, stuck,
+               tokens, video_style, workspaces)
 from ..agent.prompts import MANAGER_INSTRUCTIONS
 from ..assets import save_bytes
 from ..models import (
@@ -1713,10 +1713,11 @@ def create_app() -> Flask:
         # The note is the human's channel into a running instruction; the memory
         # box is only rendered for an existing one, so leave it alone otherwise.
         store.set_note(instr.id, f.get("note", "").strip())
-        if "memory" in f:
-            store.set_memory(instr.id, f.get("memory", "").strip())
+        memory_note = _save_memory_edit(store, instr.id, f)
         _refresh_scheduler()
         flash(f"Saved instruction '{instr.name}'.", "success")
+        if memory_note:
+            flash(memory_note, "info")
 
         # A file chosen on the CREATE form: there was no instruction id to hang
         # it on until now, so it rides along with the save.
@@ -1752,7 +1753,7 @@ def create_app() -> Flask:
         def _manual_run():
             app.logger.info("Manual run started for instruction %s", instruction_id)
             try:
-                orchestrator.run_instruction(instruction_id)
+                orchestrator.run_instruction(instruction_id, manual=True)
             except Exception:  # noqa: BLE001 - a thread that dies quietly is undebuggable
                 app.logger.exception("Manual run failed for instruction %s", instruction_id)
             finally:
@@ -1762,6 +1763,29 @@ def create_app() -> Flask:
                          daemon=True).start()
         flash("Run started — check Runs in a moment.", "success")
         return redirect(url_for("runs"))
+
+    @app.route("/instructions/<instruction_id>/resume", methods=["POST"])
+    def resume_instruction(instruction_id):
+        """Put a stuck instruction back on its normal schedule now.
+
+        It would resume by itself after a clean run or an edit of the brief or
+        note; this is for an operator who fixed the cause somewhere else (the
+        source page, an account) and does not want to wait for the daily probe.
+        """
+        store = get_store()
+        instruction = _owned(store.get_instruction(instruction_id))
+        resumed = []
+        for account_id in instruction.account_ids:
+            account = store.get_account(account_id)
+            if account and stuck.clear(store, account, instruction.id):
+                resumed.append(account.handle or account.external_id)
+        if resumed:
+            app.logger.warning("Stuck instruction '%s' resumed by hand for %s",
+                               instruction.name, ", ".join(resumed))
+            flash(f"Back on its normal schedule for {', '.join(resumed)}.", "success")
+        else:
+            flash("Nothing to resume: this instruction was not marked as stuck.", "info")
+        return redirect(request.referrer or url_for("instructions"))
 
     @app.route("/instructions/<instruction_id>/clear-cooldown", methods=["POST"])
     def clear_instruction_cooldown(instruction_id):
@@ -2803,6 +2827,35 @@ def _warn_about_collateral_damage(store, just_connected, platform,
               f"not just the one you are adding.", "error")
 
 
+def _norm_memory(text: str) -> str:
+    return (text or "").replace("\r\n", "\n").strip()
+
+
+def _save_memory_edit(store, instruction_id: str, form) -> str:
+    """Write the memory box only when the operator EDITED it. Returns a warning or "".
+
+    The box is pre-filled, so saving the form to change the note used to write
+    the shown memory straight back, undoing anything a run saved meanwhile,
+    position included (a rolled-back position is a reposted panel). A POST with
+    no ``memory_shown`` (a script, an older page) is taken as written.
+    """
+    if "memory" not in form:
+        return ""
+    new = _norm_memory(form.get("memory", ""))
+    if "memory_shown" in form and new == _norm_memory(form.get("memory_shown", "")):
+        return ""
+    old = store.get_state(instruction_id).memory or ""
+    store.set_memory(instruction_id, new)
+    from ..tools.memory_tool import _POSITION
+    if new and _POSITION.search(old) and not _POSITION.search(new):
+        # On 2026-12-02 a one-line hand edit with no position or date left the
+        # agent to guess where to continue, and it guessed today's page.
+        return ("The memory you saved has no POSITION line, so the next run has to guess "
+                "where to continue. Add one like the line it replaced, e.g. "
+                "'POSITION: 2026-10-07 Episode 3 panels 1 to 3 published'.")
+    return ""
+
+
 def _next_run_info(instruction, store) -> dict:
     """When this instruction next fires, and whether that fire will do anything.
 
@@ -2819,7 +2872,18 @@ def _next_run_info(instruction, store) -> dict:
     # a cooldown — a dry_run instruction still shares its account with live ones.
     info = {"at": fires_at, "blocked_until": None, "skipped": False,
             "cooling": [{"handle": a.handle or a.external_id, "for": cooldown.describe(a)}
-                        for a in accounts if cooldown.is_active(a)]}
+                        for a in accounts if cooldown.is_active(a)],
+            # Same rule as orchestrator._run_one: an instruction that keeps failing
+            # for one reason is tried once a day, not every slot.
+            "stuck": stuck.attention(accounts, instruction.id)}
+    if fires_at and accounts and len(info["stuck"]) == len(accounts):
+        probes = [s["probe_at"] for s in info["stuck"] if s["probe_at"]]
+        resume_at = min(probes) if probes else None
+        if resume_at and fires_at < resume_at:
+            info["skipped"] = True
+            info["stuck_until"] = resume_at
+            info["at"] = scheduler.next_run_after(instruction.id, resume_at) or fires_at
+            return info
     if not fires_at or instruction.publish_mode is not PublishMode.live or not accounts:
         return info
 
