@@ -92,6 +92,44 @@ def test_ordinary_captions_are_not_blocked(run_state, caption):
     assert meta_caption_reason(caption) == ""
 
 
+# Run 756e5e3e (Comicbook, 2026-12-15): a character saying "I am sorry" in the
+# comic's own dialogue was refused as the agent apologising, and the next run
+# reworded the story text to get past it.
+@pytest.mark.parametrize("caption", [
+    "The Perfect Skip\n\nPanel 5\nBex: I am sorry. I should have told you.\nTern: I know.",
+    "BEX (quietly): I'm sorry, I couldn't find the stone.",
+    "Mara: Bearings ready. Emil: I could not find the gap in the engine beat.",
+    'Tern looks away. "I am sorry," Bex says.',
+    "Tern looks away. “I couldn’t find it,” Bex admits.",
+    "- Joana: I apologise, I failed to read the bearing.",
+])
+def test_story_dialogue_is_not_mistaken_for_the_agent(run_state, caption):
+    assert meta_caption_reason(caption) == ""
+    result = asyncio.run(perform_publish(run_state, caption))
+    assert result.get("error") != "caption_describes_a_failure"
+
+
+@pytest.mark.parametrize("caption", [
+    "Note: I was unable to retrieve panel 6.",
+    "Quick Update: I couldn't fetch the panel today.",
+    "I am sorry, the comic page did not load.",
+    "Panel 4: Bex is sorry. I was unable to retrieve panel 6.",
+    "Sorry folks: I could not load the page.",
+])
+def test_the_agent_talking_is_still_refused_next_to_dialogue(caption):
+    """Labels the agent writes ("Note:") are not speakers, and narration stays checked."""
+    assert meta_caption_reason(caption) != ""
+
+
+def test_a_stray_quote_cannot_hide_the_rest_of_the_caption():
+    assert meta_caption_reason('He said "wait\nI was unable to fetch the page.') != ""
+
+
+def test_the_refusal_says_to_keep_dialogue_word_for_word(run_state):
+    result = asyncio.run(perform_publish(run_state, "I am sorry, the page did not load."))
+    assert "word for word" in result["message"]
+
+
 def test_guard_can_be_disabled(run_state, monkeypatch):
     import aismm.tools.publish_tool as module
     import dataclasses

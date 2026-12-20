@@ -58,10 +58,49 @@ _META_CAPTION_PATTERNS = (
 )
 
 
+# Story DIALOGUE is not the agent talking. A comic caption carries the panel's
+# lines word for word ("BEX: I am sorry."), and a character apologising or
+# saying "I couldn't find it" is the story, not a bug report. Run 756e5e3e was
+# refused for exactly that and the next run reworded the comic's own text to
+# get past the check. So quoted spans and `Name: line` speaker lines are taken
+# out before matching. Quotes never cross a line, so one stray quote mark can't
+# hide the rest of the caption. Labels the agent itself would write ("Note:",
+# "Update:") are NOT speakers and stay checked.
+_QUOTED_SPANS = re.compile(r'"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|„[^“”\n]*[“”]|(?<!\w)‘[^’\n]*’(?!\w)')
+_SPEAKER_LINE = re.compile(
+    r"^[ \t]*(?:[-•*>][ \t]*)?"                         # optional bullet
+    r"(?P<name>[^\W\d_][\w’'.]*(?:[ \t]+[^\W\d_][\w’'.]*){0,2})"  # one to three words
+    r"[ \t]*(?:\([^)\n]*\))?[ \t]*:"                    # optional "(whispering)", then ':'
+    r".*$", re.MULTILINE)
+# A label containing any of these words is the agent's own voice ("Note:",
+# "Quick update:", "Heads up:"), never a character's name.
+_LABEL_WORDS = frozenset({
+    "note", "notes", "update", "updates", "edit", "ps", "p.s", "fyi", "error", "errors",
+    "warning", "status", "disclaimer", "caption", "important", "heads", "admin", "info",
+    "reminder", "sorry", "apology", "apologies", "issue", "issues", "problem", "today",
+    "post", "editor's", "editor’s",
+})
+
+
+def _is_speaker(name: str) -> bool:
+    words = name.split()
+    if any(w.lower().rstrip(".") in _LABEL_WORDS for w in words):
+        return False
+    # A character's name is capitalised. "and then she said:" is narration.
+    return all(w[0].isupper() for w in words)
+
+
+def _without_dialogue(caption: str) -> str:
+    text = _QUOTED_SPANS.sub(" ", caption or "")
+    return _SPEAKER_LINE.sub(
+        lambda m: "" if _is_speaker(m.group("name")) else m.group(0), text)
+
+
 def meta_caption_reason(caption: str) -> str:
     """Return the offending phrase if this caption is about the agent's own failure."""
+    text = _without_dialogue(caption)
     for pattern in _META_CAPTION_PATTERNS:
-        match = pattern.search(caption or "")
+        match = pattern.search(text)
         if match:
             return match.group(0)
     return ""
@@ -253,7 +292,10 @@ async def perform_publish(state: dict, caption: str, asset_path: str = "",
             "message": (f"This caption talks about the run itself ({offending!r}). That is not "
                         "a post — call report_failure to end the run instead, with the "
                         "diagnosis in its details. If you DO have real content that satisfies "
-                        "the brief, rewrite the caption to be about that content only."),
+                        "the brief, rewrite the caption to be about that content only. If "
+                        "the matched words are a character's line from the source, do NOT "
+                        "reword them: keep them word for word and mark them as dialogue, on "
+                        "their own `Name: line` or inside quotation marks."),
         }
 
     # Convert the image locally if this platform won't accept it as-is. Done

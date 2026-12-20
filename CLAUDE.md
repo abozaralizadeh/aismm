@@ -57,7 +57,12 @@ previously said "Always finish by calling publish", and a blocked agent duly gen
 published a caption explaining the problem. Keep all four parts intact: the prompt's "WHEN YOU CANNOT
 DO THE JOB" section, the recovery nudge offering both endings, `meta_caption_reason` in publish_tool
 (refuses first-person failure captions; keep it narrow — blocking real copy is worse), and the
-no-terminal-call fallback that marks the run failed.
+no-terminal-call fallback that marks the run failed. **Story dialogue is not the agent talking**:
+`_without_dialogue` drops quoted spans and `Name: line` speaker lines before matching, because a
+comic character saying "I am sorry" was refused as an apology (run 756e5e3e) and the next run
+reworded the comic's own text to get past it. A label with a word like note/update/error/heads in
+it is the agent's voice, not a speaker, and quotes never cross a line so one stray quote cannot
+hide the rest of a caption.
 
 `perform_publish` validates before it calls a platform, in this order: capability (can it post this
 kind?) → placement (carousel/story allowed? item cap? known placement?) → **media actually present

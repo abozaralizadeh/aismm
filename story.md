@@ -5,6 +5,12 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-12-17: The comic said sorry and got refused for it
+
+There's a check in front of every post that stops the agent publishing its own excuses, captions like "I'm sorry, I couldn't load the page". On Dec 15 it fired on a comic panel where Bex tells Tern "I am sorry". That's the story, not the agent. The run failed, and four hours later the next run got the panels out by rewording the line to "the proof that you're sorry". So the post went live with the comic's own dialogue quietly changed, which breaks the one rule the operator cares most about: keep the story text word for word.
+
+The fix is small. Before the check looks for apology or failure words it takes out anything in quotation marks and any `Name: line` speaker line. A label the agent would write itself, like "Note:" or "Quick update:", isn't a speaker, so "Note: I couldn't fetch panel 6" is still caught. And if the check does fire, it now tells the agent to keep a character's line as is and mark it as dialogue, instead of rewriting it.
+
 ## 2026-12-09: Six days of asking for the same missing picture
 
 After the reset the comic went back on track for exactly one post. Then Letters at Low Orbit, episode 3, panel 6. The page lists it, the browser shows a blank 0x0 box, and the download is a 404. The agent tried, failed, and wrote into its own memory "keep panels 4 to 6 together, don't post 4 and 5 without 6". Every four hours for six days it read that, tried again, and failed again. 36 runs. Nobody got told.
