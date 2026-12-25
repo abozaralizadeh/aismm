@@ -50,8 +50,8 @@
           {% endif %}
         </div>
         <div class="account-token small">
-          {% if a.expires_at %}
-            <span title="{{ a.expires_at.strftime('%Y-%m-%d %H:%M') }} UTC">
+          {% if state.expires_at %}
+            <span title="{{ state.expires_at.strftime('%Y-%m-%d %H:%M') }} UTC">
               Token {{ state.expiry }}</span>
             {% if state.refreshable %}
               <span class="muted">· renews automatically</span>

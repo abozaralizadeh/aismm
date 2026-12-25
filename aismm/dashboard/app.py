@@ -613,6 +613,7 @@ def create_app() -> Flask:
         # renew itself. The refresh token is only tested for presence, never shown.
         token_state = {
             a.id: {"expiry": tokens.describe_expiry(a),
+                   "expires_at": tokens.expires_at(a),
                    "stale": tokens.needs_refresh(a),
                    "refreshable": bool(store.get_tokens(a.id)[1])}
             for a in rows
@@ -1102,7 +1103,7 @@ def create_app() -> Flask:
             return redirect(url_for("accounts"))
 
         expires_at = None
-        if token.expires_in:
+        if token.expires_in and integ.stored_token_expires:
             expires_at = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=int(token.expires_in))
 
         # Reconnecting must UPDATE the account, never add a second one.

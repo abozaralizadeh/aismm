@@ -15,25 +15,27 @@ future DM to the same numeric id as a comment can't collide.
 
 Stored in the account's ``meta`` like the [cooldown](cooldown.py) deadline and
 the publish ledger — no new table, no new Store methods, round-trips on both
-backends. Bounded to ``MAX_ENTRIES`` so ``meta_json`` stays inside Azure Table's
-64KB property cap.
+backends. Bounded to ``MAX_ENTRIES`` here, and by SIZE together with the publish
+ledger in [account_meta](account_meta.py), which keeps the newest entries of both.
 """
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
 
+from .account_meta import ANSWERED_KEY, LEDGER_TTL_DAYS
+
 logger = logging.getLogger("aismm.engagement_ledger")
 
-META_KEY = "answered_targets"
+META_KEY = ANSWERED_KEY
 
 # A comment thread a cron bot watches turns over faster than a post history, but
 # a target answered long ago will not resurface as "new", so a moderate window
-# is plenty. Kept well inside the meta size budget.
+# is plenty. The size budget (account_meta) may keep fewer.
 MAX_ENTRIES = 300
 # How long an answered-target fingerprint blocks a re-reply. Long enough to
 # outlast any realistic re-read cadence.
-DEFAULT_TTL_DAYS = 30
+DEFAULT_TTL_DAYS = LEDGER_TTL_DAYS
 
 
 def _now() -> datetime:
@@ -102,8 +104,9 @@ def record(account, store, target_type: str, target_id: str, *,
         account.set_meta(meta)
         store.upsert_account(account)
     except Exception as exc:  # noqa: BLE001 - a sent reply must not fail on bookkeeping
-        logger.warning("Could not record the reply fingerprint for %s: %s",
-                       account.handle or account.external_id, exc)
+        logger.error("Could not record the reply fingerprint for %s, so a later run may "
+                     "answer the same item again: %s",
+                     account.handle or account.external_id, exc)
         return
     logger.info("Recorded reply to %s for %s%s", k,
                 account.handle or account.external_id, f" ({url})" if url else "")

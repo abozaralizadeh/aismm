@@ -360,3 +360,19 @@ def test_the_page_the_reconnect_and_the_cleanup_agree_on_the_survivor(dash, stor
     _callback(dash)
     dash.test_client().post("/accounts/prune-duplicates", follow_redirects=True)
     assert [a.id for a in store.list_accounts()] == [newest.id]
+
+
+def test_the_logins_expiry_is_not_saved_on_a_page_token(dash, store, connect):
+    """``expires_in`` is the USER token's. The stored PAGE token has none."""
+    connect["identities"] = [_identity("1784141", "genaicomicbook")]
+    _callback(dash)
+    assert store.list_accounts()[0].expires_at is None
+
+
+def test_the_accounts_page_does_not_ask_to_reconnect_a_page_token(dash, store):
+    store.upsert_account(Account(
+        platform=PlatformName.instagram, handle="genaicomicbook", external_id="1",
+        expires_at=dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=30)), access_token="t")
+    html = dash.test_client().get("/accounts").get_data(as_text=True)
+    assert "No expiry recorded" in html
+    assert '<span class="badge badge-failed">reconnect</span>' not in html

@@ -23,8 +23,8 @@ through.
 
 Stored in the account's ``meta`` like the [cooldown](cooldown.py) deadline — no
 new table, no new Store methods, and it round-trips on both storage backends.
-Bounded to the most recent ``MAX_ENTRIES`` posts, so ``meta_json`` cannot grow
-without limit (Azure Table caps a property at 64KB).
+Bounded to the most recent ``MAX_ENTRIES`` items here, and by SIZE together with the
+engagement ledger in [account_meta](account_meta.py).
 """
 from __future__ import annotations
 
@@ -32,9 +32,11 @@ import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 
+from .account_meta import LEDGER_TTL_DAYS, PUBLISHED_KEY
+
 logger = logging.getLogger("aismm.publish_ledger")
 
-META_KEY = "published_fingerprints"
+META_KEY = PUBLISHED_KEY
 
 # Enough history to catch a re-post across a few scheduled runs, small enough to
 # stay well inside the account meta's size budget. One entry PER ITEM now, so a
@@ -42,7 +44,7 @@ META_KEY = "published_fingerprints"
 MAX_ENTRIES = 120
 # How long a fingerprint blocks a re-post. A legitimate re-post of the same media
 # (a "best of" repeat) is rare; an accidental duplicate happens within hours.
-DEFAULT_TTL_DAYS = 30
+DEFAULT_TTL_DAYS = LEDGER_TTL_DAYS
 
 
 def _now() -> datetime:
@@ -151,8 +153,9 @@ def record(account, store, digest, *, url: str = "", external_id: str = "",
         account.set_meta(meta)
         store.upsert_account(account)
     except Exception as exc:  # noqa: BLE001 - a published post must not fail on bookkeeping
-        logger.warning("Could not record the publish fingerprint for %s: %s",
-                       account.handle or account.external_id, exc)
+        logger.error("Could not record the publish fingerprint for %s, so a later run may "
+                     "post the same media again: %s",
+                     account.handle or account.external_id, exc)
         return
     logger.info("Recorded %d publish fingerprint(s) %s for %s%s", len(digests),
                 ", ".join(d[:12] for d in digests),

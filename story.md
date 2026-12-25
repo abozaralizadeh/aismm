@@ -5,6 +5,14 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-12-25: The reply list that had no room left
+
+The app remembers what it posted and which comments it answered, so it never does either twice. Both lists sit in one small box per account, and Azure caps that box at 32,000 characters. The comic posts eighteen panels a day. Its post list alone had grown to 29,600, so every new "I answered this one" was refused, logged as a warning, and lost. Each list had its own limit, and nobody had added the two together.
+
+Now the limit is on the box. When it gets full, the oldest entries go first and each list keeps at least half the space. The newest ones always stay, and those are the ones that stop a repeat.
+
+Three more things came out of the same log check. The "Instagram token has expired" warning, printed 194 times in a week, was wrong: those tokens don't expire, the app had saved the login's date on them. The job that looks for scheduled posts every minute was downloading all 1,912 old posts to find none, about 130 GB a month. And four deleted posts were being asked for their like counts every single morning.
+
 ## 2026-12-17: The comic said sorry and got refused for it
 
 There's a check in front of every post that stops the agent publishing its own excuses, captions like "I'm sorry, I couldn't load the page". On Dec 15 it fired on a comic panel where Bex tells Tern "I am sorry". That's the story, not the agent. The run failed, and four hours later the next run got the panels out by rewording the line to "the proof that you're sorry". So the post went live with the comic's own dialogue quietly changed, which breaks the one rule the operator cares most about: keep the story text word for word.

@@ -298,3 +298,64 @@ def test_x_out_of_credits_never_breaks_the_sweep(wired, monkeypatch):
     summary = orchestrator.refresh_metrics(store, max_age_days=30)
     assert summary["updated"] == 0
     assert store.get_run(run.id).metrics == {"likes": 5}
+
+
+# --- a post that is gone ------------------------------------------------------------------ #
+
+def _gone_graph(monkeypatch):
+    import httpx
+
+    from aismm.platforms import instagram
+
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.path)
+        return httpx.Response(400, json={"error": {
+            "message": "Unsupported get request. Object with ID '1' does not exist, cannot be "
+                       "loaded due to missing permissions, or does not support this operation.",
+            "code": 100, "error_subcode": 33, "type": "GraphMethodException"}})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(instagram.httpx, "AsyncClient",
+                        lambda **kw: real(transport=httpx.MockTransport(handler)))
+    return asked
+
+
+def test_a_deleted_post_is_not_asked_about_every_morning(store, monkeypatch, caplog):
+    asked = _gone_graph(monkeypatch)
+    monkeypatch.setattr(tokens, "valid_access_token_sync", lambda account, s: "tok")
+    acct = store.upsert_account(Account(platform=PlatformName.instagram, handle="h",
+                                        external_id="x"), access_token="t")
+    run = store.add_run(Run(instruction_id="i", account_id=acct.id,
+                            platform=PlatformName.instagram, status=RunStatus.published,
+                            external_id="1", created_at=datetime.now(timezone.utc)
+                            - timedelta(days=5)))
+
+    with caplog.at_level("WARNING"):
+        orchestrator.refresh_metrics(store, max_age_days=30)
+    assert len(asked) == 1 and caplog.records == []
+    assert store.get_run(run.id).metrics == {}
+    assert store.get_run(run.id).metrics_updated_at is not None
+
+    assert orchestrator.refresh_metrics(store, max_age_days=30)["settled"] == 1
+    assert len(asked) == 1
+
+
+def test_the_refresh_button_on_a_deleted_post_does_not_crash(store, monkeypatch):
+    _gone_graph(monkeypatch)
+    monkeypatch.setattr(tokens, "valid_access_token_sync", lambda account, s: "tok")
+    acct = store.upsert_account(Account(platform=PlatformName.instagram, handle="h",
+                                        external_id="x"), access_token="t")
+    run = store.add_run(Run(instruction_id="i", account_id=acct.id,
+                            platform=PlatformName.instagram, status=RunStatus.published,
+                            external_id="1"))
+    assert orchestrator.refresh_run_metrics(run.id, store) is None
+
+
+def test_a_read_that_only_failed_is_tried_again_next_time(wired, monkeypatch):
+    """Not readable is not gone: nothing is stamped, so tomorrow asks again."""
+    store, _acct, run = wired
+    monkeypatch.setattr(orchestrator, "get_platform", lambda _p: _FakePlatform(None))
+    orchestrator.refresh_metrics(store, max_age_days=30)
+    assert store.get_run(run.id).metrics_updated_at is None

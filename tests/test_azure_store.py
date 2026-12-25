@@ -309,3 +309,69 @@ def test_datetimes_round_trip_through_iso_strings(store):
     loaded = store.get_account(account.id)
     assert loaded.expires_at == when
     assert loaded.created_at == when
+
+
+# --- the every-minute sweep -------------------------------------------------------------- #
+
+def test_the_due_sweep_only_reads_approved_rows(store):
+    """It downloaded every staged row (1,900, nearly all published) once a minute."""
+    now = datetime.now(timezone.utc)
+    due = store.add_staged(StagedPost(run_id="r", account_id="a", caption="due",
+                                      status=StagedStatus.approved,
+                                      publish_at=now - timedelta(minutes=1)))
+    store.add_staged(StagedPost(run_id="r", account_id="a", status=StagedStatus.approved,
+                                publish_at=now + timedelta(hours=1)))
+    store.add_staged(StagedPost(run_id="r", account_id="a", status=StagedStatus.approved))
+    store.add_staged(StagedPost(run_id="r", account_id="a", status=StagedStatus.published,
+                                publish_at=now - timedelta(days=1)))
+    store.table.queries.clear()
+
+    assert [s.id for s in store.list_due_staged(now)] == [due.id]
+    assert [q for q, _select in store.table.queries] == [
+        "PartitionKey eq 'staged' and status eq 'approved'"]
+
+
+def test_an_old_scheduled_post_and_an_old_open_reply_are_still_found(store):
+    """Both looked at the newest 500 rows only."""
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(days=60)
+    due = store.add_staged(StagedPost(run_id="r", account_id="a", created_at=old, publish_at=now,
+                                      status=StagedStatus.approved))
+    store.add_staged(StagedPost(run_id="r", account_id="a", created_at=old, action_type="reply",
+                                target_type="comment", target_id="c1",
+                                status=StagedStatus.pending_approval))
+    store.add_staged(StagedPost(run_id="r", account_id="b", action_type="reply",
+                                target_type="comment", target_id="other",
+                                status=StagedStatus.pending_approval))
+    for _ in range(501):
+        store.add_staged(StagedPost(run_id="r", account_id="a", status=StagedStatus.published))
+
+    assert [s.id for s in store.list_due_staged(now)] == [due.id]
+    assert store.open_staged_reply_keys("a") == {"comment:c1"}
+
+
+def test_the_table_client_does_not_wait_minutes_on_a_stalled_read(monkeypatch):
+    import azure.data.tables as tables
+
+    from aismm.store import azure_store
+
+    seen = {}
+
+    class _Service:
+        @classmethod
+        def from_connection_string(cls, **kwargs):
+            seen.update(kwargs)
+            return cls()
+
+        def create_table(self, _name):
+            pass
+
+        def get_table_client(self, _name):
+            return FakeTableClient()
+
+    monkeypatch.setattr(tables, "TableServiceClient", _Service)
+    monkeypatch.setattr(config_module, "settings", dataclasses.replace(
+        config_module.settings, azure_storage=AzureStorageSettings(connection_string="x")))
+    AzureStore()
+    assert seen["connection_timeout"] == azure_store.CONNECT_TIMEOUT_SECONDS <= 15
+    assert seen["read_timeout"] == azure_store.READ_TIMEOUT_SECONDS <= 60

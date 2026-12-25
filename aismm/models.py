@@ -27,6 +27,8 @@ from datetime import datetime, timezone
 
 from sqlmodel import Field, SQLModel
 
+from . import account_meta
+
 
 def _uuid() -> str:
     return uuid.uuid4().hex
@@ -181,7 +183,8 @@ class Account(SQLModel, table=True):
             return {}
 
     def set_meta(self, value: dict) -> None:
-        self.meta_json = json.dumps(value or {})
+        # Every writer comes through here, so this is where it is kept saveable.
+        self.meta_json = json.dumps(account_meta.fit(value or {}))
 
 
 class Instruction(SQLModel, table=True):

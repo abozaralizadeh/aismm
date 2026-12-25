@@ -397,7 +397,7 @@ def refresh_metrics(store=None, *, max_age_days: int | None = None,
             continue
         by_account.setdefault(run.account_id, []).append(run)
 
-    polled = updated = skipped = 0
+    polled = updated = skipped = gone = 0
     for account_id, account_runs in by_account.items():
         account = store.get_account(account_id)
         if not account:
@@ -434,15 +434,24 @@ def refresh_metrics(store=None, *, max_age_days: int | None = None,
         for run in account_runs:
             metrics = found.get(run.external_id)
             if metrics is None:
-                continue                   # asked, could not read — leave the last values alone
+                # Asked, could not read: leave the last values alone. A post that is
+                # GONE also gets its check stamped, or a deleted one never polled
+                # before counts as due every morning. Stamped rather than written off,
+                # because Graph words "deleted" and "not visible to you" the same way.
+                if apply and run.external_id in found:
+                    run.metrics_updated_at = datetime.now(timezone.utc)
+                    store.update_run(run)
+                    gone += 1
+                continue
             if apply:
                 run.set_metrics(metrics)
                 run.metrics_updated_at = datetime.now(timezone.utc)
                 store.update_run(run)
             updated += 1
 
-    logger.info("Metrics refresh: %d updated of %d polled (%d skipped, %d already settled) "
-                "across %d candidate run(s)", updated, polled, skipped, settled, len(runs))
+    logger.info("Metrics refresh: %d updated of %d polled (%d gone, %d skipped, %d already "
+                "settled) across %d candidate run(s)", updated, polled, gone, skipped, settled,
+                len(runs))
     return {"applied": apply, "candidates": len(runs), "polled": polled,
             "updated": updated, "skipped": skipped, "settled": settled}
 

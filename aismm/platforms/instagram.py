@@ -35,7 +35,7 @@ import httpx
 from .. import disclosure
 from ..assets import kind_from_path, public_url
 from ..models import Account, PlatformName
-from .base import Capabilities, Identity, PublishResult, SocialPlatform
+from .base import Capabilities, Identity, PostGone, PublishResult, SocialPlatform
 from .registry import register
 
 GRAPH_VERSION = "v21.0"
@@ -374,6 +374,8 @@ def _raise_graph(exc: httpx.HTTPStatusError) -> None:
     # one identifiable — matching on the code alone would swallow real errors.
     if code == 1 and "reduce the amount of data" in (err.get("message") or "").lower():
         raise TooMuchData(message) from None
+    if code in _GONE_CODES or subcode in _GONE_SUBCODES:
+        raise PostGone(message) from None
     raise RuntimeError(message) from None
 
 
@@ -421,6 +423,7 @@ async def meta_user_id(access_token: str) -> str:
 
 class Instagram(SocialPlatform):
     name = PlatformName.instagram
+    stored_token_expires = False          # the PAGE token is what gets stored
     capabilities = Capabilities(
         supports_text=False,           # IG posts always carry media
         supports_image=True,
@@ -1376,6 +1379,8 @@ class Instagram(SocialPlatform):
         try:
             fields = await self._graph_get(access_token, external_id,
                                            {"fields": "like_count,comments_count"})
+        except PostGone:
+            raise
         except Exception as exc:  # noqa: BLE001 - one bad post must not stop the sweep
             logger.warning("Instagram metrics for %s failed: %s", external_id, exc)
             return None

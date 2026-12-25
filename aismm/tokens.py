@@ -30,7 +30,7 @@ import logging
 
 from .models import Account
 from .platforms import apps as platform_apps
-from .platforms.registry import get_platform
+from .platforms.registry import get_platform, get_platform_class
 from . import workspaces
 
 logger = logging.getLogger("aismm.tokens")
@@ -53,6 +53,19 @@ def _as_utc(value: dt.datetime | None) -> dt.datetime | None:
     return value if value.tzinfo else value.replace(tzinfo=dt.timezone.utc)
 
 
+def expires_at(account: Account) -> dt.datetime | None:
+    """When the stored token runs out, or ``None`` when it doesn't (or nobody knows).
+
+    An Instagram or Facebook account holds a PAGE token, which has no expiry
+    (``/debug_token`` answers ``expires_at: 0``). Connecting used to save the LOGIN's
+    60 days on it, so two months later every run warned that a working token had
+    expired. The platform's own answer wins, which also covers rows saved that way.
+    """
+    if not get_platform_class(account.platform).stored_token_expires:
+        return None
+    return _as_utc(account.expires_at)
+
+
 def needs_refresh(account: Account, *, now: dt.datetime | None = None,
                   skew: dt.timedelta = REFRESH_SKEW) -> bool:
     """Is this account's access token at or past its useful life?
@@ -61,18 +74,18 @@ def needs_refresh(account: Account, *, now: dt.datetime | None = None,
     stores none, and guessing an expiry would refresh tokens that cannot be
     refreshed.
     """
-    expires_at = _as_utc(account.expires_at)
-    if expires_at is None:
+    deadline = expires_at(account)
+    if deadline is None:
         return False
-    return (now or dt.datetime.now(dt.timezone.utc)) >= expires_at - skew
+    return (now or dt.datetime.now(dt.timezone.utc)) >= deadline - skew
 
 
 def describe_expiry(account: Account) -> str:
     """Human phrasing for the dashboard: "in 43 minutes", "expired 2 hours ago"."""
-    expires_at = _as_utc(account.expires_at)
-    if expires_at is None:
+    deadline = expires_at(account)
+    if deadline is None:
         return "no expiry recorded"
-    delta = expires_at - dt.datetime.now(dt.timezone.utc)
+    delta = deadline - dt.datetime.now(dt.timezone.utc)
     seconds = abs(delta.total_seconds())
     # Rounded, not floored: an hour-long token read a moment after it was minted
     # is 3599.9 seconds, and "in 59 minutes" reads like it is already decaying.
@@ -94,11 +107,10 @@ def _store_bundle(account: Account, store, bundle) -> str:
     rotates and sends a replacement, Google usually does not send one at all,
     and blanking it would make the account unrefreshable from then on.
     """
-    expires_at = None
+    account.expires_at = None
     if bundle.expires_in:
-        expires_at = (dt.datetime.now(dt.timezone.utc)
-                      + dt.timedelta(seconds=int(bundle.expires_in)))
-    account.expires_at = expires_at
+        account.expires_at = (dt.datetime.now(dt.timezone.utc)
+                              + dt.timedelta(seconds=int(bundle.expires_in)))
     _old_access, old_refresh = store.get_tokens(account.id)
     store.upsert_account(account, access_token=bundle.access_token,
                          refresh_token=bundle.refresh_token or old_refresh)

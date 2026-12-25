@@ -6,6 +6,7 @@ OAuth methods (authorize URL, code exchange, refresh) are provided here.
 """
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
@@ -13,6 +14,8 @@ from ..auth import oauth
 from ..auth.oauth import TokenBundle
 from ..config import PlatformCreds
 from ..models import Account, PlatformName
+
+logger = logging.getLogger("aismm.platforms")
 
 
 @dataclass
@@ -100,9 +103,17 @@ class PublishResult:
     raw: dict = field(default_factory=dict)
 
 
+class PostGone(RuntimeError):
+    """The platform says this post is not there (deleted, or hidden from this token)."""
+
+
 class SocialPlatform(ABC):
     name: PlatformName
     capabilities: Capabilities
+
+    # Does the token we STORE run out on a timer? False where it is a Meta PAGE token:
+    # the login's ``expires_in`` belongs to the USER token it was minted from.
+    stored_token_expires: bool = True
 
     # OAuth configuration (overridden per platform)
     auth_endpoint: str = ""
@@ -333,8 +344,9 @@ class SocialPlatform(ABC):
         Returns a NORMALIZED dict of integer counters (``likes``, ``comments``,
         ``shares``, ``views``, ``impressions``, … — a platform fills in what its
         API exposes), or ``None`` when metrics could not be read (unsupported,
-        rate-limited, network, or the post is gone). ``{}`` means "asked, got
-        nothing" and is distinct from ``None``.
+        rate-limited, network). ``{}`` means "asked, got nothing" and is distinct
+        from ``None``. A platform that can tell the post is GONE raises
+        :class:`PostGone`, so the sweep stops asking about it every morning.
 
         This is the read half of the performance feedback loop
         (orchestrator.refresh_metrics polls it for recent published runs and
@@ -345,7 +357,7 @@ class SocialPlatform(ABC):
         return None
 
     async def fetch_post_metrics_bulk(self, access_token: str, account: Account, *,
-                                      external_ids: list[str]) -> dict[str, dict]:
+                                      external_ids: list[str]) -> dict[str, dict | None]:
         """Counters for MANY posts at once — ``{external_id: metrics}``.
 
         The daily sweep re-polls every post published inside
@@ -358,14 +370,20 @@ class SocialPlatform(ABC):
         batch endpoint needs nothing and behaves exactly as before. An id whose
         metrics could not be read is simply ABSENT from the result — the caller
         distinguishes "read nothing" (``{}``) from "not readable" the same way it
-        does for the single-post call, by whether the key is there.
+        does for the single-post call, by whether the key is there. An id that is
+        there with ``None`` is a post the platform says is gone.
         """
-        out: dict[str, dict] = {}
+        out: dict[str, dict | None] = {}
         for external_id in external_ids:
             if not external_id:
                 continue
-            metrics = await self.fetch_post_metrics(access_token, account,
-                                                    external_id=external_id)
+            try:
+                metrics = await self.fetch_post_metrics(access_token, account,
+                                                        external_id=external_id)
+            except PostGone as exc:
+                logger.info("Metrics: post %s is gone: %s", external_id, exc)
+                out[external_id] = None
+                continue
             if metrics is not None:
                 out[external_id] = metrics
         return out

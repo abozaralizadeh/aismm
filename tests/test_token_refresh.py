@@ -239,3 +239,20 @@ def test_expiry_is_described_for_a_human(store):
     assert tokens.describe_expiry(account) == "expired 3 hours ago"
     account.expires_at = None
     assert tokens.describe_expiry(account) == "no expiry recorded"
+
+
+# --- a Meta PAGE token has no expiry ---------------------------------------------------- #
+
+@pytest.mark.parametrize("platform", [PlatformName.instagram, PlatformName.facebook])
+def test_a_page_token_is_never_called_expired(store, refreshed, caplog, platform):
+    """The login's 60 days were saved on it, and each run then warned about a good token."""
+    account = _account(store, expires_in_seconds=-30 * 86400, refresh="", platform=platform)
+    with caplog.at_level("WARNING", logger="aismm.tokens"):
+        assert asyncio.run(tokens.valid_access_token(account, store)) == "old-access"
+    assert caplog.records == [] and refreshed == []
+    assert tokens.expires_at(account) is None
+    assert tokens.describe_expiry(account) == "no expiry recorded"
+
+
+def test_other_platforms_still_expire(store):
+    assert tokens.needs_refresh(_account(store, expires_in_seconds=-60))

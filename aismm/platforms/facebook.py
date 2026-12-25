@@ -82,6 +82,7 @@ def _raise_graph(exc: httpx.HTTPStatusError) -> None:
 
 class Facebook(SocialPlatform):
     name = PlatformName.facebook
+    stored_token_expires = False          # the PAGE token is what gets stored
     capabilities = Capabilities(
         supports_text=True,            # a Page can post text with no media
         supports_image=True,

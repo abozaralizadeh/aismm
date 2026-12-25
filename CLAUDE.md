@@ -157,6 +157,8 @@ The publish gate is the core design point (autonomy + guardrail): the agent alwa
   ALWAYS due — the first read is what fills the dashboard in — and `refresh_run_metrics` (the run
   page's button) is deliberately un-tapered, because that one is a human asking. `settled` is
   reported separately from `skipped`: it is not a failure, it is the sweep declining to pay.
+  A post the platform says is GONE (`PostGone`, Graph 803 / subcode 33) gets its check time stamped,
+  so it follows the same cadence instead of being "never polled" and asked about every morning.
   (2) The engagement read tools cache their raw platform items on the run `state`
   (`twitter_tools._cached_read`), because a model that reads its replies, answers two and reads them
   again "to check" was paying full price for a list nobody had added to. Only the RAW items are
@@ -1345,6 +1347,12 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   datetimes), and caps a property at 64 KB (`MAX_PROPERTY_CHARS` fails loudly first). Locks are
   `create_entity` + `ResourceExistsError` + TTL reclaim — `GenBox._try_acquire_lock`. RowKey forbids
   `/ \ # ?`, so lock keys are sanitized. Env vars accept SandBox's lowercase `connection_string`.
+- **Anything that runs every minute filters on the SERVER, and the table client has timeouts.** The
+  scheduled-publish sweep used the base `list_due_staged`, which on Azure downloaded every staged
+  row (1,912, 3 MB) each minute, about 130 GB a month cross-region, then looked at the newest 500 only.
+  `AzureStore.list_due_staged` / `open_staged_reply_keys` push the status into the filter. The SDK
+  waits 300s per connect and per read by default; `CONNECT_TIMEOUT_SECONDS` / `READ_TIMEOUT_SECONDS`
+  (10 / 30) replace that, after ten sweeps on 2026-12-22 ran past their minute.
 - **Logging must be configured or nothing below WARNING is emitted** — Python's root logger defaults
   to WARNING, so `logger.info(...)` is discarded unless `logging_setup.configure_logging()` ran.
   Call it FIRST in any new entrypoint (CLI commands, [wsgi.py](aismm/wsgi.py)); `LOG_LEVEL` picks the
@@ -1463,6 +1471,13 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   and `perform_publish` **refuses** a fingerprint already in the ledger. Same reasoning as the AI
   disclosure and the publish gate: a guarantee that must hold on every path cannot live in
   model-written prose. Key on the MEDIA, never the caption — the agent rewrites the caption each run.
+- **`account.meta` is bounded by SIZE, in `Account.set_meta`** ([account_meta.py](aismm/account_meta.py)
+  `fit`, `META_BUDGET_CHARS` 30,000 under Azure's 32,000). The publish and engagement ledgers share
+  that one property and each had only its own COUNT limit: 120 posts took 29,600 characters on
+  genaicomicbook, so every reply fingerprint failed to save for at least a week (Dec 2026) and a
+  repeat reply was possible. Over budget it drops fields nothing reads, then entries past
+  `LEDGER_TTL_DAYS`, then the oldest, with each ledger entitled to half the room. Never write
+  `meta_json` directly, and add any new growing list to `_KEEP_FIELDS` or it can starve the ledgers.
 - **The ACCOUNT is the authority on what is published, not the ledger.** The ledger records what we
   posted; it cannot know a human deleted a post by hand, and a stale entry would make that content
   unpublishable forever. So a ledger hit is verified against the platform before it refuses
@@ -1574,6 +1589,12 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   `profile_views`, non-Reels `video_views`), so `DEFAULT_*_METRICS` stays minimal and overridable.
   Comments/insights need the `instagram_manage_comments` / `instagram_manage_insights` scopes — an
   account connected before those were added must be reconnected.
+- **A stored Meta PAGE token has no expiry** (`SocialPlatform.stored_token_expires = False` on
+  Instagram and Facebook, read by `tokens.expires_at`). The connect saved the LOGIN's 60 days on it,
+  so from 2026-11-25 every run warned "token has expired, reconnect" about working tokens.
+  `/debug_token` says `expires_at: 0`. It also reports `data_access_expires_at`, 90 days after the
+  last login: Meta's docs don't say whether that stops a page token, and only a new login renews it.
+  Ask `tokens.expires_at(account)`, never `account.expires_at`, when showing or judging an expiry.
 - **Publishing acts AS THE PAGE, so the stored token must be the PAGE token** — never the user
   token. `/me/accounts` only returns a page's `access_token` when the login actually granted page
   access; `fetch_identity` used to fall back to the user token when it didn't, which looked like a

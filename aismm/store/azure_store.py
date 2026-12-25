@@ -50,8 +50,8 @@ from ..models import (
     UserProfile, Workspace, WorkspaceMember, WorkspaceRole,
 )
 from .base import (
-    Store, _published_since, build_git_settings, build_image_settings, build_llm_settings,
-    build_sora_settings,
+    Store, _as_utc, _published_since, build_git_settings, build_image_settings,
+    build_llm_settings, build_sora_settings,
 )
 
 logger = logging.getLogger("aismm.store.azure")
@@ -73,6 +73,12 @@ PK_DELETION = "deletion"
 
 # Azure caps a single string property at 64 KB; ComicBook uses a similar guard.
 MAX_PROPERTY_CHARS = 32_000
+
+# The SDK's own defaults are 300 seconds per connect and per read, retried several
+# times, so one stalled response could hold a caller for many minutes. READ is the
+# wait between bytes, not for the whole answer, so a big scan is not cut short.
+CONNECT_TIMEOUT_SECONDS = 10
+READ_TIMEOUT_SECONDS = 30
 
 _DATETIME_FIELDS = {
     "expires_at", "created_at", "updated_at", "memory_updated_at", "note_updated_at",
@@ -168,7 +174,9 @@ class AzureStore(Store):
                 "Azure storage is not configured. Set AZURE_STORAGE_CONNECTION_STRING "
                 "(or SandBox's `connection_string`) in your .env."
             )
-        service = TableServiceClient.from_connection_string(conn_str=cfg.connection_string)
+        service = TableServiceClient.from_connection_string(
+            conn_str=cfg.connection_string, connection_timeout=CONNECT_TIMEOUT_SECONDS,
+            read_timeout=READ_TIMEOUT_SECONDS)
         try:
             service.create_table(cfg.table_name)
             logger.info("Created table %s", cfg.table_name)
@@ -947,6 +955,31 @@ class AzureStore(Store):
             items = [s for s in items if s.status == StagedStatus.pending_approval]
         items.sort(key=lambda s: s.created_at, reverse=True)
         return items[:limit]
+
+    def list_due_staged(self, now):
+        """Asked every minute, so only the approved rows cross the wire.
+
+        The base version read EVERY staged row (1,900 of them, nearly all long since
+        published) each minute, and then looked at the newest 500 only, so a post
+        scheduled far ahead could drop out of sight before its time came.
+        """
+        due = [s for s in (self._staged_from_entity(e) for e in self._query(
+                   PK_STAGED, where={"status": StagedStatus.approved.value}))
+               if s.publish_at is not None and _as_utc(s.publish_at) <= _as_utc(now)]
+        return sorted(due, key=lambda s: _as_utc(s.publish_at))
+
+    def open_staged_reply_keys(self, account_id):
+        """Every open reply of this account, not just those in the newest 500 rows."""
+        from ..engagement_ledger import key as _key
+
+        keys: set[str] = set()
+        for status in (StagedStatus.preview, StagedStatus.pending_approval,
+                       StagedStatus.approved):
+            for e in self._query(PK_STAGED, where={
+                    "account_id": account_id, "action_type": "reply",
+                    "status": status.value}, select=("target_type", "target_id")):
+                keys.add(_key(e.get("target_type") or "", e.get("target_id") or ""))
+        return keys
 
     # --- workspaces -------------------------------------------------------- #
     def upsert_workspace(self, workspace):
