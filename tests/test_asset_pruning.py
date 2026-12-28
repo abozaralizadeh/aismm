@@ -29,6 +29,8 @@ def cache(monkeypatch, tmp_path):
 
     monkeypatch.setattr(assets.blob_media, "enabled", lambda: True)
     monkeypatch.setattr(assets.blob_media, "exists", lambda name: name in present)
+    monkeypatch.setattr(assets.blob_media, "upload",
+                        lambda name, data, *, overwrite=True: present.add(name))
     return tmp_path / "assets", present
 
 
@@ -52,9 +54,8 @@ def test_a_file_is_deleted_only_when_blob_has_it(cache):
 
     result = assets.prune_local(14, apply=True)
     assert not gone.exists()
-    assert kept.exists()                      # the only copy — never touched
+    assert kept.exists()                      # was the only copy, so it stays this time
     assert result["deleted"] == 1
-    assert result["kept_local_only"] == 1
 
 
 def test_nothing_is_pruned_without_blob_storage(cache, monkeypatch):
@@ -87,6 +88,65 @@ def test_a_dry_run_deletes_nothing(cache):
     result = assets.prune_local(14, apply=False)
     assert path.exists()
     assert result["deleted"] == 1 and result["applied"] is False
+
+
+# --- a file that never reached blob ----------------------------------------------------- #
+# Four images made hours before blob storage was added sat on the VM for five months:
+# an upload is tried once, when the file is saved, so nothing went back for them.
+
+def test_an_old_file_missing_from_blob_is_uploaded(cache, monkeypatch, caplog):
+    directory, present = cache
+    path = _file(directory, "before-blob.png", age_days=150)
+    calls = []
+
+    def upload(name, data, *, overwrite=True):
+        calls.append((name, data, overwrite))
+        present.add(name)
+
+    monkeypatch.setattr(assets.blob_media, "upload", upload)
+    with caplog.at_level("WARNING", logger="aismm.assets"):
+        result = assets.prune_local(14, apply=True)
+    assert calls == [("before-blob.png", b"x" * 1024, False)]    # never replaces a blob
+    assert path.exists() and result["deleted"] == 0              # not deleted on trust
+    assert (result["uploaded"], result["kept_local_only"]) == (1, 0)
+    assert caplog.records == []
+
+    assert assets.prune_local(14, apply=True)["deleted"] == 1    # confirmed the next day
+    assert len(calls) == 1
+
+
+def test_a_failed_upload_keeps_the_file_and_names_it(cache, monkeypatch, caplog):
+    directory, _present = cache
+    path = _file(directory, "stuck.png", age_days=90)
+
+    def boom(name, data, **kw):
+        raise RuntimeError("storage is full")
+
+    monkeypatch.setattr(assets.blob_media, "upload", boom)
+    with caplog.at_level("WARNING", logger="aismm.assets"):
+        result = assets.prune_local(14, apply=True)
+    assert path.exists()
+    assert (result["uploaded"], result["kept_local_only"]) == (0, 1)
+    assert "storage is full" in caplog.text
+    assert "were kept: stuck.png." in caplog.text
+
+
+def test_a_dry_run_uploads_nothing_but_names_the_file(cache, caplog):
+    directory, present = cache
+    _file(directory, "local-only.png", age_days=90)
+    with caplog.at_level("WARNING", logger="aismm.assets"):
+        result = assets.prune_local(14, apply=False)
+    assert present == set() and result["kept_local_only"] == 1
+    assert "local-only.png" in caplog.text
+
+
+def test_the_warning_does_not_list_hundreds_of_names(cache, caplog):
+    directory, _present = cache
+    for i in range(12):
+        _file(directory, f"{i:02d}.png", age_days=90)
+    with caplog.at_level("WARNING", logger="aismm.assets"):
+        assets.prune_local(14, apply=False)
+    assert "09.png and 2 more." in caplog.text and "10.png" not in caplog.text
 
 
 # --- what it keeps --------------------------------------------------------------------- #

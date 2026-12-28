@@ -5,6 +5,14 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-12-28: Four pictures from before the cloud
+
+Every night the cleanup deletes old media from the server, but only files it can see in cloud storage. And every night it said the same thing: 4 files aren't there, check your uploads. It never said which ones.
+
+They were the first images the app ever saved, made on the afternoon of July 28. Cloud storage was added that same evening. The app uploads a file once, at the moment it saves it, so nothing ever went back for those four. More than four months of warnings about uploads that had never failed.
+
+Now the cleanup uploads what's missing, keeps the local file until the next night confirms the copy, and names any file it can't upload.
+
 ## 2026-12-25: The reply list that had no room left
 
 The app remembers what it posted and which comments it answered, so it never does either twice. Both lists sit in one small box per account, and Azure caps that box at 32,000 characters. The comic posts eighteen panels a day. Its post list alone had grown to 29,600, so every new "I answered this one" was refused, logged as a warning, and lost. Each list had its own limit, and nobody had added the two together.

@@ -1064,6 +1064,9 @@ The safety rule is absolute and worth stating plainly:
 > storage configured the prune is a **no-op** — the local file is the only copy. If the blob cannot
 > be reached, the file is kept.
 
+An old file that never made it to blob storage is uploaded by the same job, and deleted locally only
+on a later pass. If the upload fails, the log names the file.
+
 The dashboard also points every preview and thumbnail **straight at the blob URL**, so the browser
 fetches media from storage and the VM is not in the path. If the container is not anonymously
 readable, AISMM serves the file itself instead — nothing breaks, it is just slower — and the

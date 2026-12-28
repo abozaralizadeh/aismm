@@ -124,3 +124,22 @@ def test_empty_path_has_no_url(with_blob):
 ])
 def test_blob_content_type_mapping(name, expected):
     assert blob_media.content_type_for(name) == expected
+
+
+def test_upload_can_be_told_not_to_replace_a_blob(monkeypatch):
+    seen = []
+
+    class _Blob:
+        url = "https://acct.blob.core.windows.net/m/a.png"
+
+        def upload_blob(self, _stream, *, overwrite, content_settings):
+            seen.append(overwrite)
+
+    class _Container:
+        def get_blob_client(self, _name):
+            return _Blob()
+
+    monkeypatch.setattr(blob_media, "_client", lambda: _Container())
+    blob_media.upload("a.png", b"x")
+    blob_media.upload("a.png", b"x", overwrite=False)
+    assert seen == [True, False]

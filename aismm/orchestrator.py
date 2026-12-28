@@ -300,7 +300,7 @@ def prune_asset_cache(store=None, *, older_than_days: int | None = None,
     days = settings.asset_retention_days if older_than_days is None else older_than_days
     if older_than_days is None and days <= 0:
         return {"applied": False, "deleted": 0, "freed_bytes": 0, "kept_local_only": 0,
-                "skipped_recent": 0, "files": [],
+                "uploaded": 0, "skipped_recent": 0, "files": [],
                 "skipped": "ASSET_RETENTION_DAYS=0 — the local cache is never pruned."}
 
     store = store or get_store()

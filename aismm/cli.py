@@ -127,9 +127,13 @@ def cmd_assets(args) -> int:
     verb = "Deleted" if args.apply else "Would delete"
     print(f"\n{verb} {result['deleted']:,} file(s), freeing {result['freed_bytes'] / 1e6:,.1f} MB")
     print(f"  kept (too recent):        {result['skipped_recent']:,}")
+    if result["uploaded"]:
+        print(f"  uploaded to blob, kept:   {result['uploaded']:,}")
     print(f"  kept (NOT in blob yet):   {result['kept_local_only']:,}")
     if result["kept_local_only"]:
-        print("  ^ those are the only copy — check that blob uploads are working.")
+        print("  ^ those are the only copy. " + (
+            "Uploading them failed, see the warnings above." if args.apply
+            else "--apply uploads them."))
     if not args.apply:
         print("\nRe-run with --apply to delete them.")
     print()

@@ -288,7 +288,11 @@ The publish gate is the core design point (autonomy + guardrail): the agent alwa
   run daily (`scheduler._schedule_housekeeping`, cron `30 4 * * *`, plus a boot sweep) and drop local
   files older than `ASSET_RETENTION_DAYS` (14). The safety rule is absolute: **a file is deleted only
   after `blob_media.exists()` confirms the blob copy** — no blob configured is a NO-OP, an
-  unreachable blob KEEPS the file. The media of the last 200 runs is spared regardless of age, and
+  unreachable blob KEEPS the file. An old file that is NOT in blob is uploaded by the same sweep
+  (`overwrite=False`: `blob_media.exists` also says False when it could not ask), kept that day and
+  pruned by a later one; if the upload fails the warning names it. `save_bytes` tries an upload only
+  once, so nothing else goes back: four images saved hours before blob storage was added
+  (2026-07-28) were still being warned about on 2026-12-28. The media of the last 200 runs is spared regardless of age, and
   `/assets/<file>` falls back to streaming from blob (preserving `?download=1`) so a pruned file
   still previews and still republishes. **Every `<img>`/`<video>` in the dashboard goes through the
   `media_url()` template global**, which returns the BLOB url so the browser fetches media from

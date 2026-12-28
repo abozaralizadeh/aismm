@@ -75,13 +75,18 @@ def reset_client() -> None:
     _public_read = _UNASKED
 
 
-def upload(name: str, data: bytes, content_type: str | None = None) -> str:
-    """Upload bytes under ``name``; return the blob's public URL."""
+def upload(name: str, data: bytes, content_type: str | None = None, *,
+           overwrite: bool = True) -> str:
+    """Upload bytes under ``name``; return the blob's public URL.
+
+    ``overwrite=False`` raises if the blob is already there, for a caller that
+    only means to fill a gap.
+    """
     from azure.storage.blob import ContentSettings
 
     blob = _client().get_blob_client(name)
     blob.upload_blob(
-        BytesIO(data), overwrite=True,
+        BytesIO(data), overwrite=overwrite,
         content_settings=ContentSettings(content_type=content_type or content_type_for(name)),
     )
     logger.info("Uploaded %s (%d bytes) to blob storage", name, len(data))

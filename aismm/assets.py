@@ -34,6 +34,9 @@ from .store import blob_media
 
 logger = logging.getLogger("aismm.assets")
 
+# An outage leaves every old file unconfirmed; the log line does not need them all.
+_MAX_NAMES_LOGGED = 10
+
 
 def save_bytes(data: bytes, ext: str) -> str:
     """Write bytes to a new asset file and return its absolute path (as str).
@@ -165,10 +168,12 @@ def prune_local(older_than_days: int = 14, *, apply: bool = False,
     """Delete cached asset files that blob storage already holds.
 
     The safety property is simple and absolute: **a file is only deleted after
-    ``blob_media.exists`` confirms the blob copy is there.** A local-only asset —
-    anything written while blob was unconfigured or while an upload was failing —
-    is never touched, whatever its age, because for that file the local disk IS
-    the archive.
+    ``blob_media.exists`` confirms the blob copy is there.** A local-only asset
+    (written before blob was set up, or while an upload was failing) is not
+    deleted, whatever its age, because for that file the local disk IS the
+    archive. It is uploaded instead: :func:`save_bytes` tries only once, so
+    nothing else would ever go back for it. That pass still keeps the local file;
+    a later one deletes it, after ``exists`` has confirmed the new copy.
 
     Nothing happens at all when blob storage is not configured: without it there
     is no second copy to fall back on, and pruning would simply destroy media.
@@ -178,7 +183,7 @@ def prune_local(older_than_days: int = 14, *, apply: bool = False,
     back to blob for something you are still looking at.
     """
     result = {"scanned": 0, "deleted": 0, "freed_bytes": 0, "kept_local_only": 0,
-              "skipped_recent": 0, "applied": apply}
+              "uploaded": 0, "skipped_recent": 0, "applied": apply}
     if not blob_media.enabled():
         result["skipped"] = "blob storage is not configured — local files are the only copy"
         return result
@@ -189,6 +194,7 @@ def prune_local(older_than_days: int = 14, *, apply: bool = False,
 
     cutoff = time.time() - max(older_than_days, 0) * 86400
     keep = keep or set()
+    local_only: list[str] = []
     for path in directory.iterdir():
         if not path.is_file() or path.name in keep:
             continue
@@ -198,13 +204,19 @@ def prune_local(older_than_days: int = 14, *, apply: bool = False,
             continue
         try:
             if not blob_media.exists(path.name):
-                # The only copy. Leave it, and say so — a growing count here
-                # means uploads are failing and the cache is becoming an archive.
-                result["kept_local_only"] += 1
+                # The only copy, so it stays either way. Not overwriting: ``exists``
+                # also says False when it could not ask, and the blob copy is the
+                # archive.
+                if apply:
+                    blob_media.upload(path.name, path.read_bytes(), overwrite=False)
+                    result["uploaded"] += 1
+                else:
+                    local_only.append(path.name)
                 continue
         except Exception as exc:  # noqa: BLE001 - an unreachable blob is not a licence to delete
-            logger.warning("Could not confirm %s in blob storage; keeping it: %s", path.name, exc)
-            result["kept_local_only"] += 1
+            logger.warning("Could not confirm %s in blob storage or upload it; keeping it: %s",
+                           path.name, exc)
+            local_only.append(path.name)
             continue
 
         size = path.stat().st_size
@@ -221,8 +233,14 @@ def prune_local(older_than_days: int = 14, *, apply: bool = False,
         logger.info("%s %d cached asset(s), %.1f MB%s",
                     "Pruned" if apply else "Would prune", result["deleted"],
                     result["freed_bytes"] / 1e6, "" if apply else " (dry run)")
-    if result["kept_local_only"]:
-        logger.warning("%d old asset(s) are NOT in blob storage and were kept — check that "
+    if result["uploaded"]:
+        logger.info("Uploaded %d old asset(s) that were missing from blob storage",
+                    result["uploaded"])
+    result["kept_local_only"] = len(local_only)
+    if local_only:
+        shown = ", ".join(sorted(local_only)[:_MAX_NAMES_LOGGED])
+        more = len(local_only) - _MAX_NAMES_LOGGED
+        logger.warning("%d old asset(s) are NOT in blob storage and were kept: %s%s. Check that "
                        "uploads are working, or they will fill the disk",
-                       result["kept_local_only"])
+                       len(local_only), shown, f" and {more} more" if more > 0 else "")
     return result
