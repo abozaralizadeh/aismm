@@ -5,6 +5,14 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-12-28: Caught up is not broken
+
+The comic account started months behind its own comic and it's been catching up at six posts a day. Soon it'll reach today, and then most turns will have nothing to do: today's episode is posted, tomorrow's isn't drawn yet.
+
+The app had no word for that. A run could post or fail, so waiting for tomorrow counted as a failure. Three failures in a row and the safety net from earlier this month kicks in and slows the instruction to one try a day. It would have punished the comic for being on time.
+
+Now a run can say "nothing yet" and end as skipped. No error, no streak, and it looks again four hours later. It can't use that for a picture that's missing at the source, because that one never shows up by waiting.
+
 ## 2026-12-28: Four pictures from before the cloud
 
 Every night the cleanup deletes old media from the server, but only files it can see in cloud storage. And every night it said the same thing: 4 files aren't there, check your uploads. It never said which ones.

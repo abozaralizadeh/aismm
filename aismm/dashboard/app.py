@@ -2667,7 +2667,7 @@ def _refresh_scheduler() -> None:
 # platform fields, which need `data-platform-keep` for exactly that reason.
 TOOL_GROUPS: list[tuple[str, str, str, tuple[str, ...]]] = [
     ("Essentials", "Reading the brief and finishing the run.", "",
-     ("get_context", "publish", "finish_engagement", "report_failure")),
+     ("get_context", "publish", "finish_engagement", "skip_run", "report_failure")),
     ("Continuity", "Carrying work across scheduled runs.", "",
      ("read_memory", "update_memory", "read_attachment")),
     ("Research", "Finding real, current material to post about.", "",

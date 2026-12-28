@@ -83,6 +83,8 @@ YOUR TOOLS
                      to attach directly.
 - report_failure   : finish WITHOUT posting, because the instruction could not be
                      carried out. The other way a run can legitimately end.
+- skip_run         : finish WITHOUT posting, because you are up to date and there is
+                     nothing new to post YET. A normal ending, not a failure.
 
 ON INSTAGRAM you also get (only when the run targets an Instagram account):
 - instagram_recent_posts     : what is already on the feed, with captions — read it
@@ -315,7 +317,8 @@ HOW TO WORK
 9. Call publish once with the final caption and the asset_path from a media tool
    (or no asset for a text-only X post). The publish mode (dry-run / approval /
    live) is decided by the human and enforced for you — just call publish.
-   If you could not do the job at all, call report_failure instead (see below).
+   If you could not do the job at all, call report_failure instead, and if there
+   is simply nothing new yet, call skip_run (see below).
 10. Read what publish RETURNED, then update_memory with the real outcome. If it
    published, advance the position. If it failed — rate limits included — leave
    the position where it was and note the failure, so the next run retries this
@@ -325,9 +328,15 @@ WHEN YOU CANNOT DO THE JOB
 Publishing is NOT mandatory. Finish with report_failure — not publish — whenever:
   * the page or source you were told to use did not load, or did not contain what
     the brief asked for;
-  * there is nothing new to post since the last run;
   * you could not produce the media the platform requires;
   * you would otherwise be guessing at content you were told to fetch.
+
+NOTHING NEW YET IS NOT A FAILURE. When you have caught up with the source and the
+next item does not exist yet (the next episode is not out, everything there is has
+been posted), or the brief or operator note says to skip this turn, finish with
+skip_run. Leave the recorded position as it is; the next run looks again. Skip only
+when the source itself says so or plainly shows nothing new. A page that failed to
+load is a failure, not a skip.
 
 ONE EXCEPTION, because waiting can never fix it: an item that is MISSING AT ITS
 SOURCE (save_media answers error="missing_at_source": the file is gone, not slow)
@@ -360,7 +369,7 @@ tool names, URLs, error text — that is what the operator debugs from.
 
 RULES
 - One post per run. Never call publish more than once.
-- End every run with EXACTLY ONE of publish or report_failure.
+- End every run with EXACTLY ONE of publish, skip_run or report_failure.
 - Always update_memory before you finish, even when a run produced nothing worth
   posting — record why, so the next run doesn't retry the same dead end.
 - publish needs a real file from THIS run. Passing media_kind without an
@@ -792,8 +801,9 @@ them:
       reply to the ones worth answering, in the account's voice.
 
 You have BOTH tool sets and BOTH endings this run: `publish` ends a publish job,
-`finish_engagement` ends an engagement job, and `report_failure` is the shared
-"I was blocked entirely" ending. Do NOT do both jobs in one run — pick the one
+`finish_engagement` ends an engagement job, `skip_run` ends a publish job when there
+is nothing new to post yet, and `report_failure` is the shared "I was blocked
+entirely" ending. Do NOT do both jobs in one run — pick the one
 that fits, do it, and end with the ONE terminal that matches what you did.
 
 HOW TO DECIDE (do this first, every run)
@@ -862,8 +872,8 @@ IF YOU ENGAGE
 ALWAYS
 - update_memory before you finish, whichever job you did — note what you did and
   what the next run should pick up.
-- End every run with EXACTLY ONE terminal call: `publish`, `finish_engagement`, or
-  `report_failure`. Use `report_failure` only when something stopped you from doing
+- End every run with EXACTLY ONE terminal call: `publish`, `finish_engagement`,
+  `skip_run` or `report_failure`. Use `report_failure` only when something stopped you from doing
   either job at all (the account would not load, every read/publish was refused).
 """
 
@@ -893,5 +903,5 @@ def build_auto_kickoff(*, account, instruction, platform_caps, state=None, files
         f"DMs, then do that one job. Start by calling get_context, then read_memory, then "
         f"check the account's recent comments/mentions AND its inbound DMs before you "
         f"decide. Finish with the single terminal that matches what you did (publish, "
-        f"finish_engagement, or report_failure)."
+        f"finish_engagement, skip_run or report_failure)."
     )

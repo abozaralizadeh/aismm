@@ -846,11 +846,12 @@ same way the Sora tool does when unconfigured.
 
 ## When a run can't do its job, it fails
 
-A run has **two** legitimate endings, and the agent picks one:
+A run has **three** legitimate endings, and the agent picks one:
 
 | Tool | Meaning |
 |---|---|
 | `publish` | There is a real post that satisfies the brief. |
+| `skip_run` | Up to date, and the next item isn't out yet. Nothing is posted, the run shows as **skipped**, and the next one looks again. |
 | `report_failure` | The work could not be done — nothing is posted. |
 
 `report_failure` records the run as **failed** with the agent's own diagnosis (what it tried, which
@@ -861,7 +862,7 @@ Three things enforce that a blocked run doesn't turn into a bad post:
 
 1. **The prompt** says publishing is not mandatory, and never to publish a post *about* the problem
    or a substitute for content it failed to fetch.
-2. **The recovery nudge** (which fires when a run ends without a terminal call) offers both endings
+2. **The recovery nudge** (which fires when a run ends without a terminal call) offers every ending
    instead of demanding a publish.
 3. **A code guard** refuses a caption written in the agent's own failure voice — "I was unable to
    retrieve…", "Unable to load…", tool names, "as an AI language model", apologies — and tells it to
@@ -869,7 +870,7 @@ Three things enforce that a blocked run doesn't turn into a bad post:
    could not find the black box"* and *"I couldn't believe the sunrise"* both publish fine.
    `PUBLISH_CONTENT_GUARD=0` disables it.
 
-A run that ends without calling either tool is also recorded as failed, rather than passing silently.
+A run that ends without calling any of them is also recorded as failed, rather than passing silently.
 
 ---
 
@@ -1699,7 +1700,7 @@ Research, Media, Instagram) — for narrowing that:
 - it keeps an instruction on task (a text-only account has no business calling Sora), and
 - it cuts the number of choices a smaller model has to weigh, which matters on the mini models.
 
-`publish` and `report_failure` are always on whatever you tick, since [a run has to be able to
+`publish`, `skip_run` and `report_failure` are always on whatever you tick, since [a run has to be able to
 end](#a-run-ends-with-publish-or-report_failure). The filter and the *Select all* / *Clear* links
 compose, so typing `instagram` then *Clear* switches off just those eight.
 

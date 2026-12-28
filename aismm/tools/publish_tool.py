@@ -416,7 +416,7 @@ async def perform_publish(state: dict, caption: str, asset_path: str = "",
                        f"its items was already posted. That item is DONE: call update_memory "
                        f"to record it as published and advance your position, then either "
                        f"publish only the items you have NOT posted before, or finish with "
-                       f"report_failure if nothing new is left this run.")
+                       f"skip_run if nothing new is left this run.")
         else:
             # Unverified. Do NOT tell the agent to advance — it may never have gone out.
             message = (f"{which} looks like something already published "

@@ -1,14 +1,14 @@
 """``report_failure`` — end a run WITHOUT publishing.
 
 A social account is not a scratchpad. If the agent cannot carry out the
-instruction — the source page won't load, there is nothing new to post, every
-media attempt failed — the right outcome is a failed run with a diagnostic
-trail, not a post explaining the difficulty to the account's followers.
+instruction (the source page won't load, every media attempt failed) the right
+outcome is a failed run with a diagnostic trail, not a post explaining the
+difficulty to the account's followers.
 
 Before this tool existed the agent had no way to say "I can't", and the prompt
 told it to publish regardless, so a blocked run would invent something and ship
-it. This is the other terminal path alongside ``publish``: both end the run, and
-exactly one of them should be called.
+it. This is another terminal path alongside ``publish`` and ``skip_run`` (up to
+date, nothing new yet): exactly one of them should be called.
 
 The reason lands in the ``Run`` record, so it shows up in the dashboard's Runs
 table and in the service log next to the tool errors that caused it.
@@ -87,8 +87,9 @@ def _make_report_failure(state: dict):
 
         Call this instead of ``publish`` when the work could not be done — for
         example the page you were told to read did not load, the content you
-        needed was not there, there is nothing new since the last run, or every
-        attempt to produce the required media failed.
+        needed was not there, or every attempt to produce the required media
+        failed. If you are simply up to date and the next item is not out yet,
+        that is not a failure: call ``skip_run``.
 
         NEVER publish a post that talks about the problem. A caption explaining
         that something went wrong is not a post; it is a bug report, and it goes
@@ -101,7 +102,7 @@ def _make_report_failure(state: dict):
             details: What you tried and what came back — tool names, URLs, error
                 messages. This is what the operator debugs from, so be specific.
             next_step: Optional. What should happen next, or what would fix it
-                ("retry once the page renders panels", "skip to the next date").
+                ("retry once the page renders panels", "use the next date").
         """
         return await perform_report_failure(state, reason, details, next_step)
 

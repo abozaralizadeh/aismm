@@ -418,6 +418,7 @@ async def run_for_account(account: Account, instruction: Instruction, store: Sto
                         + asset_hint +
                         "\n- finish_engagement, IF you were replying to comments/mentions — "
                         "including when there was nothing new to answer.\n"
+                        "- skip_run, IF the job was a post and there is nothing new to post yet.\n"
                         "- report_failure, only if something stopped you from doing either job "
                         "at all. Do NOT publish a post that describes a problem or invents "
                         "content you could not fetch."
@@ -448,7 +449,9 @@ async def run_for_account(account: Account, instruction: Instruction, store: Sto
                         "End it now with exactly one terminal call:\n"
                         "- publish, IF you have a real post that satisfies the brief. "
                         + asset_hint +
-                        "\n- report_failure, if you could not carry out the instruction. "
+                        "\n- skip_run, if you are up to date and there is nothing new to post "
+                        "yet.\n"
+                        "- report_failure, if you could not carry out the instruction. "
                         "Do NOT publish a post that describes the problem, apologises, or "
                         "substitutes invented content for what you failed to fetch — a "
                         "failed run is the correct outcome there."
@@ -484,11 +487,11 @@ async def run_for_account(account: Account, instruction: Instruction, store: Sto
     # Neither terminal tool was called even after the nudge. That is a failed
     # run, recorded as one — not a silent no-op the operator never sees.
     if auto:
-        ending = "publish, finish_engagement or report_failure"
+        ending = "publish, finish_engagement, skip_run or report_failure"
     elif engage or outreach:
         ending = "finish_engagement or report_failure"
     else:
-        ending = "publish or report_failure"
+        ending = "publish, skip_run or report_failure"
     message = (f"The agent ended without calling {ending}. "
                "Check the tool errors above for what blocked it.")
     logger.error("Run ended with no terminal call | instruction='%s' account=%s",

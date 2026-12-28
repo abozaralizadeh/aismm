@@ -321,7 +321,7 @@ tr:hover .platform-icon { opacity: 1; }
 .badge-dry_run, .badge-staged { background: rgba(110,168,254,.15); border-color: var(--accent); color: var(--accent); }
 .badge-approval, .badge-approved { background: rgba(240,180,41,.15); border-color: var(--warn); color: var(--warn); }
 .badge-failed { background: rgba(240,97,109,.15); border-color: var(--danger); color: var(--danger); }
-.badge-rejected { background: var(--panel-2); border-color: var(--border); color: var(--muted); }
+.badge-rejected, .badge-skipped { background: var(--panel-2); border-color: var(--border); color: var(--muted); }
 .badge-off { color: var(--muted); }
 
 /* On/off state, as a word rather than a tick. "✓ vs —" makes the reader learn a

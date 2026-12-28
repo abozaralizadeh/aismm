@@ -40,17 +40,18 @@ def registered_tool_names() -> list[str]:
 # selection is set — an instruction that switched its terminal off could never
 # finish. Which terminal depends on the run's job: a PUBLISH run ends with
 # ``publish``, an ENGAGE run with ``finish_engagement``; ``report_failure`` is
-# the shared "I couldn't do it" ending for both. The wrong terminal is worse than
+# the shared "I couldn't do it" ending for both, and ``skip_run`` is a posting run's
+# "nothing to post yet" (``finish_engagement`` already covers that for replies). The wrong terminal is worse than
 # none (an engage run offered ``publish`` will publish a post it was never asked
 # to), so the sets are disjoint and picked by task type.
-ALWAYS_ON_PUBLISH = ("publish", "report_failure")
+ALWAYS_ON_PUBLISH = ("publish", "skip_run", "report_failure")
 # ENGAGE (answer my comments) and OUTREACH (engage others' content) share this
 # terminal set: both end by replying/liking or doing nothing, never by posting.
 ALWAYS_ON_ENGAGE = ("finish_engagement", "report_failure")
-# An AUTO run decides publish-vs-engage itself, so it keeps BOTH terminals — this
+# An AUTO run decides publish-vs-engage itself, so it keeps BOTH sets of terminals — this
 # is the one case where the disjoint-set rule above is deliberately relaxed,
 # because the operator asked the agent to choose. It equals the union.
-ALWAYS_ON_AUTO = ("publish", "finish_engagement", "report_failure")
+ALWAYS_ON_AUTO = ("publish", "finish_engagement", "skip_run", "report_failure")
 # The union is what every non-terminal-selection check should treat as "always
 # there regardless of the tool picker".
 ALWAYS_ON = ALWAYS_ON_AUTO

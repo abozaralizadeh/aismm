@@ -51,11 +51,16 @@ calls the agent → [agent/manager_agent.py](aismm/agent/manager_agent.py) build
 per-run tools and does `Runner.run` + deterministic recovery → the agent finishes by calling the
 **`publish`** tool, which **gates on `instruction.publish_mode`** in code.
 
-**A run has two terminal tools**: `publish` OR `report_failure`
-([tools/failure_tool.py](aismm/tools/failure_tool.py)). Publishing is not mandatory — the prompt
+**A posting run has three terminal tools**: `publish`, `skip_run`
+([tools/skip_tool.py](aismm/tools/skip_tool.py)) or `report_failure`
+([tools/failure_tool.py](aismm/tools/failure_tool.py)). `skip_run` is "up to date, the next item is not
+out yet": status `skipped`, no error, no stuck streak. Before it, a sequential instruction that caught
+up with its source had to report a failure, and three of those would have cut it to one try a day.
+It refuses when `missing_at_source` is set, since a silent skip would hide exactly the loop the stuck
+guard catches. Publishing is not mandatory — the prompt
 previously said "Always finish by calling publish", and a blocked agent duly generated a video and
 published a caption explaining the problem. Keep all four parts intact: the prompt's "WHEN YOU CANNOT
-DO THE JOB" section, the recovery nudge offering both endings, `meta_caption_reason` in publish_tool
+DO THE JOB" section, the recovery nudge offering every ending, `meta_caption_reason` in publish_tool
 (refuses first-person failure captions; keep it narrow — blocking real copy is worse), and the
 no-terminal-call fallback that marks the run failed. **Story dialogue is not the agent talking**:
 `_without_dialogue` drops quoted spans and `Name: line` speaker lines before matching, because a
@@ -397,14 +402,14 @@ comments/mentions on the account and replies in its voice, on the same cron sche
 the whole pipeline (scheduler → orchestrator → `run_for_account`) and diverge only where it matters:
 `manager_agent` picks `ENGAGEMENT_INSTRUCTIONS` + `build_engagement_kickoff`, and `registry` swaps
 the terminal tool set — `ALWAYS_ON_ENGAGE` = (`finish_engagement`, `report_failure`) vs
-`ALWAYS_ON_PUBLISH` = (`publish`, `report_failure`). The sets are **disjoint and picked by
+`ALWAYS_ON_PUBLISH` = (`publish`, `skip_run`, `report_failure`). The sets are **disjoint and picked by
 `task_type`** (`always_on_for`): the wrong terminal is worse than none — an engage run offered
 `publish` would post a thing it was never asked to — so `build_tools` withholds the other task's
 terminal even if the picker names it.
 
 **`auto` lets the AGENT decide, per run, whether to publish or engage.** `manager_agent` picks
 `AUTO_INSTRUCTIONS` (a decision-router prompt) + `build_auto_kickoff`, and the terminal set is
-`ALWAYS_ON_AUTO` = (`publish`, `finish_engagement`, `report_failure`) — `ALWAYS_ON` now aliases
+`ALWAYS_ON_AUTO` = (`publish`, `finish_engagement`, `skip_run`, `report_failure`) — `ALWAYS_ON` now aliases
 this. Auto is the ONE case that keeps BOTH task terminals: it deliberately relaxes the
 disjoint-terminal rule because the operator asked the agent to choose, so `build_tools` does not
 withhold either ending for an auto run. The recovery nudge and the `no_terminal_call` fallback in
@@ -811,7 +816,7 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   are shown. It returns `""` for anything it cannot read rather than guessing.
 - **Per-instruction tool selection** (`Instruction.tools_json`, `registry.build_tools(state,
   enabled)`). Empty list = ALL, so a newly registered tool is available to instructions that never
-  narrowed their choice; `registry.ALWAYS_ON` (`publish`, `report_failure`) is never withheld or a
+  narrowed their choice; `registry.ALWAYS_ON` (the terminal tools) is never withheld or a
   run could not end. `dashboard/app._selected_tools` must keep "nothing ticked" distinct from
   "everything ticked" — both look like an empty list, and collapsing them would silently re-enable
   every tool. The form posts a `tools_present` marker so a POST without the picker leaves the stored
