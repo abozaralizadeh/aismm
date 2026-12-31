@@ -239,6 +239,10 @@ HOW TO WORK
       is the NEXT beat, never the last one again. A scene knows NOTHING of the others:
       say the place, the time of day and the light in every one, or a night story
       turns to noon in clip 2.
+      A clip with NO line shows people DOING something, never talking: anybody who
+      "explains", "talks" or "chats" gets invented words in no language, and the clip
+      is refused. Looks, hands, a slow breath, someone listening to a sound.
+      No voices in the background either (a TV, a radio, people chatting): same nonsense.
    h) SOUND FOLLOWS THE BRIEF. Speech and sound are separate: what the brief says about
       SPEECH is not a decision about music or sound effects. The model makes the sound
       from what you write, so end a scene with a short paragraph on what is heard in

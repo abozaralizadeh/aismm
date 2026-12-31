@@ -9,6 +9,10 @@ machine, no API and no cost.
 It runs in a SEPARATE process, one at a time: the recogniser needs about 1 GB, which must
 go back to the machine afterwards, and a crash in it must not take the web server along.
 
+A clip with NO line is listened to as well, by a voice detector: any talk in it is invented.
+The first version skipped those, and the next live reel had two of them talking nonsense. As
+nothing is meant to be said there, a second bad one is simply muted while they talk.
+
 It judges only what it can judge. Small mishearings are normal ("nufar" for "nufār"), so
 the question is never "is every word right" but "are there words nobody wrote" and "is a
 good part of the line missing". Anything unclear counts as fine: a second render costs money.
@@ -26,6 +30,7 @@ import sys
 import tempfile
 import threading
 import unicodedata
+from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger("aismm.hearing")
@@ -46,6 +51,26 @@ _LINE = re.compile(r"<d>\s*(?:\[([^\]]*)\])?\s*(.*?)</d>", re.I | re.S)
 # mishearing never reached on the good test clips.
 _EXTRA_WORDS = 3
 _MISSING_SHARE = 0.4
+# Seconds of talk that nobody wrote. On 18 real clips the good ones had 0.2 at most and the
+# bad ones 1.4 or more.
+_STRAY_SECONDS = 1.0
+# Scenes that ask for voices without words. Those are heard as talk and must be left alone.
+_VOICES_WANTED = re.compile(r"(?i)\b(sings?|singing|songs?|choir|chorus|humming|crowds?|laugh\w*|"
+                            r"giggl\w*|cheer\w*|chuckl\w*|cooing|crying|cries|sobs?|sobbing|"
+                            r"screams?|shouts?|announcements?|loudspeaker)\b")
+_RULED_OUT = re.compile(r"(?i)\b(no|not|never|without|nobody)\b[^.;,\n]*")
+
+
+@dataclass
+class Heard:
+    """What is in a clip: the ``words`` that could be made out, and the talk (``stray``, in
+    ``(start, end)`` seconds) that no words were found for."""
+    words: str = ""
+    stray: list[tuple[float, float]] = field(default_factory=list)
+
+    @property
+    def stray_seconds(self) -> float:
+        return sum(end - start for start, end in self.stray)
 
 
 def enabled() -> bool:
@@ -94,25 +119,52 @@ def problem_with(scene: str, clip: bytes) -> str:
     is a safety net, and a broken net must not stop a video.
     """
     written, language = script_of(scene)
-    if not written or not enabled():
+    if not enabled():
+        return ""
+    voices_wanted = _VOICES_WANTED.search(_RULED_OUT.sub(" ", _LINE.sub(" ", scene or "")))
+    if not written and voices_wanted:
         return ""
     try:
-        heard = listen(clip, language)
+        heard = listen(clip, language, words=bool(written))
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not listen to a clip, so its speech is unchecked: %s", exc)
         return ""
-    if not heard:
+    stray = heard.stray_seconds >= _STRAY_SECONDS and not voices_wanted
+    if not written:
+        return (f"somebody talks for {heard.stray_seconds:.1f} seconds although the scene has no "
+                f"line") if stray else ""
+    if not heard.words:
         return ""           # sung, whispered or buried in music: cannot tell
-    verdict = compare(written, heard)
+    verdict = compare(written, heard.words)
     if verdict["extra"]:
         return f"it says words nobody wrote: \"{' ... '.join(verdict['extra'])}\""
     if verdict["missing"] >= _MISSING_SHARE:
-        return f"part of the line is missing; it only says \"{heard}\""
+        return f"part of the line is missing; it only says \"{heard.words}\""
+    if stray:
+        return f"for {heard.stray_seconds:.1f} seconds somebody says something that is no language"
     return ""
 
 
-def listen(clip: bytes, language: str = "") -> str:
-    """The words spoken in a clip, "" when there are none."""
+def hush(scene: str, clip: bytes) -> bytes:
+    """A clip that should have no speech, muted while somebody talks. Others come back as is.
+
+    The last resort, after a second render talked too: silence for a moment is better than
+    nonsense, and there is no line in it that could get lost.
+    """
+    if script_of(scene)[0]:
+        return clip
+    from . import video
+
+    try:
+        stray = listen(clip, words=False).stray
+        return video.mute(clip, stray) if stray else clip
+    except Exception as exc:  # noqa: BLE001 - the caller checks the result again
+        logger.warning("Could not mute the talk in a clip: %s", exc)
+        return clip
+
+
+def listen(clip: bytes, language: str = "", words: bool = True) -> Heard:
+    """Who talks in a clip and what they say. ``words=False`` only finds the talking (fast)."""
     from . import video
 
     with tempfile.TemporaryDirectory() as folder:
@@ -122,20 +174,46 @@ def listen(clip: bytes, language: str = "") -> str:
         video.decode_sound(source, sound)
         with _ONE_AT_A_TIME:
             done = subprocess.run(
-                [sys.executable, "-m", "aismm.hearing", sound, language],
+                [sys.executable, "-m", "aismm.hearing", sound, language or "-",
+                 "words" if words else "talk"],
                 capture_output=True, timeout=_TIMEOUT_SECONDS,
                 env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])})
     if done.returncode:
         raise RuntimeError(done.stderr.decode("utf-8", "replace").strip()[-300:])
-    return json.loads(done.stdout.decode("utf-8").strip().splitlines()[-1])["text"]
+    out = json.loads(done.stdout.decode("utf-8").strip().splitlines()[-1])
+    return Heard(out["words"], [tuple(span) for span in out["stray"]])
 
 
-def _worker(path: str, language: str) -> str:
-    """Runs in the separate process: raw 16 kHz mono samples in, text out."""
+def without_words(talk: list[tuple[float, float]], words: list[tuple[float, float]],
+                  step: float = 0.05, slack: float = 0.3) -> list[tuple[float, float]]:
+    """The parts of ``talk`` during which none of ``words`` is being said."""
+    out: list[tuple[float, float]] = []
+    for start, end in talk:
+        opened = None
+        for i in range(round((end - start) / step) + 1):
+            at = start + i * step
+            covered = any(a - slack <= at <= b + slack for a, b in words)
+            if not covered and opened is None:
+                opened = at
+            if opened is not None and (covered or at >= end - step / 2):
+                out.append((round(opened, 2), round(at, 2)))
+                opened = None
+    return out
+
+
+def _worker(path: str, language: str, want_words: bool) -> dict:
+    """Runs in the separate process: raw 16 kHz mono samples in, words and stray talk out."""
     import numpy
     from faster_whisper import WhisperModel
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
 
     samples = numpy.fromfile(path, dtype="<i2").astype("float32") / 32768.0
+    talk = [(round(t["start"] / 16000, 2), round(t["end"] / 16000, 2))
+            for t in get_speech_timestamps(samples, VadOptions(
+                threshold=0.5, min_speech_duration_ms=200, min_silence_duration_ms=300,
+                speech_pad_ms=0))]
+    if not want_words:
+        return {"words": "", "stray": talk}
     options = dict(device="cpu", compute_type="int8", cpu_threads=3)
     try:
         model = WhisperModel(MODEL, local_files_only=True, **options)   # no call home per clip
@@ -143,11 +221,13 @@ def _worker(path: str, language: str) -> str:
         model = WhisperModel(MODEL, **options)
     # Every clip on its own: carrying the text over makes it "hear" what it expects.
     segments, _ = model.transcribe(samples, language=language or None, beam_size=5,
-                                   condition_on_previous_text=False)
+                                   condition_on_previous_text=False, word_timestamps=True)
     # Music and silence make it guess ("Thank you for watching!"), with low confidence.
-    return " ".join(s.text.strip() for s in segments
-                    if s.no_speech_prob < 0.5 and s.avg_logprob > -0.9)
+    sure = [s for s in segments if s.no_speech_prob < 0.5 and s.avg_logprob > -0.9]
+    said = [(float(w.start), float(w.end)) for s in sure for w in s.words or []]
+    return {"words": " ".join(s.text.strip() for s in sure), "stray": without_words(talk, said)}
 
 
 if __name__ == "__main__":
-    print(json.dumps({"text": _worker(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "")}))
+    print(json.dumps(_worker(sys.argv[1], "" if sys.argv[2] == "-" else sys.argv[2],
+                             sys.argv[3] == "words")))

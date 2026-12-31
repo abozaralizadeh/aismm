@@ -577,6 +577,14 @@ def _make_publish(state: dict):
         Returns a status dict. The publish mode (dry-run / approval / live) is set
         on the instruction and enforced here — you do not control it.
         """
+        spoiled = state.get("bad_speech", set()) & {asset_path, *(asset_paths or [])}
+        if spoiled:
+            # In code, because the agent cannot hear it and a warning is easy to read past.
+            return {"error": "wrong_speech",
+                    "message": "Nothing was published: this video was listened to and somebody in "
+                               "it says words you did not write. Make it again the way its "
+                               "`speech_warning` says and publish the new file. If that does not "
+                               "work either, call report_failure."}
         result = await perform_publish(state, caption, asset_path, media_kind,
                                        asset_paths=asset_paths, placement=placement,
                                        shorten_first=True)

@@ -102,12 +102,13 @@ def test_wordless_true_goes_ahead_and_is_logged_on_the_run(monkeypatch):
     assert "WORD-LESS VIDEO" in run.log
 
 
-def test_a_narrator_in_a_pinned_video_style_counts(monkeypatch):
+def test_a_narrator_in_the_style_alone_has_nothing_to_say(monkeypatch):
+    """They used to count. Words that are written nowhere get made up by the model."""
     calls = []
     instr = Instruction(name="I", video_style="Soft watercolour. A warm narrator tells it.")
     tool = _sequence_tool(monkeypatch, {"instruction": instr}, calls)
     out = _invoke(tool, scenes=["The bell rings.", "They listen."])
-    assert out.get("asset_path") == "x.mp4"
+    assert out["error"] == "no_spoken_lines" and calls == []
 
 
 def test_generate_video_is_checked_too(monkeypatch):

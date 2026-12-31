@@ -85,6 +85,9 @@ async def perform_generate_video(state: dict, prompt: str, *, style: str = "", s
         try:
             mp4, _resource = await create_clip_with_failover(request)
             wrong = await asyncio.to_thread(hearing.problem_with, tag_lines(prompt), mp4)
+            if wrong:
+                mp4 = await asyncio.to_thread(hearing.hush, tag_lines(prompt), mp4)
+                wrong = await asyncio.to_thread(hearing.problem_with, tag_lines(prompt), mp4)
         except Exception as exc:  # noqa: BLE001 - keep the first one and say what is wrong
             logger.warning("The second try failed: %s", exc)
 
@@ -102,6 +105,7 @@ async def perform_generate_video(state: dict, prompt: str, *, style: str = "", s
     result = {"asset_path": path, "public_url": asset["public_url"], "kind": "video",
               "duration_seconds": real, "size": size}
     if wrong:
+        state.setdefault("bad_speech", set()).add(path)
         result["speech_warning"] = (
             f"Somebody listened to this clip twice and {wrong}. Do NOT publish it as it is. "
             f"Write a shorter, simpler line and make it again.")
@@ -153,10 +157,12 @@ def _make_generate_video(state: dict):
         ``error="video_refused"`` means the model objected to the picture or the wording:
         change that and call again.
         """
+        # The words have to be IN the scene: a style that only mentions a narrator gives them
+        # nothing to say.
         # A Video style pinned on the instruction applies to single clips too: the
         # operator wrote it for every video of this instruction, not just sequences.
         style, _source, _note = resolve_style(state, "")
-        refused = speech_check(state, [prompt, style], wordless)
+        refused = speech_check(state, [prompt], wordless)
         if refused:
             return refused
         result = await perform_generate_video(

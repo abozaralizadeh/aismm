@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 
 from agents import function_tool
 
@@ -62,6 +63,15 @@ ANCHOR_ROLE = ("Image {n} is a still from an earlier clip of this same film: kee
                "and art style exactly, but not its framing, place or action.")
 VOICE_ROLE = ("Audio {n} is a sample of {who}'s voice from an earlier clip: match the voice only, "
               "never repeat its words, music or background sound.")
+
+
+# The other arguments, sent as if they were scenes. A rehearsal did it: 3 real scenes, then
+# "scene_seconds [15,15,15]", "portrait", "look", "ask", "false", each a clip to pay for.
+_NOT_A_SCENE = re.compile(
+    r"(?i)\s*(?:(?:portrait|landscape|square|look|opening|continue|ask|fallback|true|false|none|null)"
+    r"\s*$|(?:scene_seconds|seconds_each|scene_continuity|orientation|style|cast_asset_paths|"
+    r"reference_asset_paths|reference_use|rendered_asset_paths|on_reference_refused|wordless)\b"
+    r"\s*[=:\[])")
 
 
 def _per_clip(values, count: int, default=""):
@@ -224,10 +234,15 @@ class _Sequence:
             self.bad_speech[index] = wrong
             return clip, how
         still = await asyncio.to_thread(hearing.problem_with, scene, again)
+        muted = ""
         if still:
             logger.warning("Clip %d/%d again: %s", index + 1, len(self.scenes), still)
+            again = await asyncio.to_thread(hearing.hush, scene, again)
+            still = await asyncio.to_thread(hearing.problem_with, scene, again)
+            muted = "" if still else ", muted while somebody talked"
+        if still:
             self.bad_speech[index] = still
-        return again, f"{new_how}, second try after wrong words"
+        return again, f"{new_how}, second try after wrong words{muted}"
 
     async def _make(self, index: int) -> None:
         try:
@@ -283,6 +298,11 @@ async def perform_create_sequence(
     scenes = [tag_lines(s) for s in (scenes or []) if (s or "").strip()]
     if not scenes:
         return {"error": "no_scenes", "message": "Pass at least one scene description."}
+    stray = [s for s in scenes if _NOT_A_SCENE.match(s)]
+    if stray:
+        return {"error": "arguments_in_scenes",
+                "message": f"These entries of `scenes` are not scenes: {stray}. Each one would be "
+                           f"a clip. Pass them as their own arguments. Nothing was rendered."}
     if len(scenes) > MAX_CLIPS:
         return {"error": "too_many_scenes",
                 "message": f"{len(scenes)} scenes, the most is {MAX_CLIPS} clips. Put several "
@@ -393,6 +413,7 @@ async def perform_create_sequence(
     if picture_notes or film.notes:
         result["reference_notes"] = picture_notes + film.notes
     if film.bad_speech:
+        state.setdefault("bad_speech", set()).add(path)
         result["wrong_words"] = [{"clip": i + 1, "problem": why}
                                  for i, why in sorted(film.bad_speech.items())]
         result["rendered_asset_paths"] = [
@@ -538,7 +559,7 @@ def _make_create_sequence(state: dict):
             return {"error": "video_circuit_open",
                     "message": "Video generation failed repeatedly this run."}
         style, style_source, style_note = resolve_style(state, style)
-        refused = speech_check(state, [*scenes, style], wordless)
+        refused = speech_check(state, scenes, wordless)
         if refused:
             return refused     # before any render; not a video failure either
         result = await perform_create_sequence(

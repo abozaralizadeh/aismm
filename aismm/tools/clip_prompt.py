@@ -26,7 +26,6 @@ from __future__ import annotations
 import math
 import re
 
-from ..video_style import has_spoken_line
 from . import video_config
 
 _TAG = re.compile(r"<d>(.*?)</d>", re.I | re.S)
@@ -37,7 +36,7 @@ _CUT = re.compile(r"\[\s*shot\s*\d+\s*\]", re.I)
 _CUT_AT = re.compile(r"\[\s*shot\s*(\d+)\s*\]\s*at\s*(\d{1,2}):(\d{1,2}(?:\.\d+)?)", re.I)
 # The same cut written without its marker ("At 00:06.000, cut to ..."), as the agent often does.
 _BARE_CUT_AT = re.compile(r"\bat\s+(\d{1,2}:\d{1,2}(?:\.\d+)?)\s*,?\s*(?:(?:the\s+)?camera\s+|we\s+)?"
-                          r"cuts?\s+to\b", re.I)
+                          r"cuts?\s+to\b|\bcuts?\s+at\s+(\d{1,2}:\d{1,2}(?:\.\d+)?)\s*,?\s+to\b", re.I)
 # Also without a time, and in the other languages scenes get written in: an Italian reel
 # asked for a "stacco" in every clip, was told "no cuts" beside it, and the camera slid off
 # her face and back instead.
@@ -54,7 +53,8 @@ ONE_SHOT = "One continuous shot, no cuts."
 ONLY_THESE_WORDS = (
     "The only words spoken are the ones inside the <d> tags, once each, by the speaker named "
     "there. After them nobody speaks: no extra words, no murmuring.")
-NOBODY_SPEAKS = "Nobody speaks in this clip: no voices, no murmuring."
+NOBODY_SPEAKS = ("Nobody speaks in this clip: no voices, no murmuring, and nobody moves their lips "
+                 "as if talking.")
 CAST_CONTRACT = (
     "The characters never change: same design, face, proportions, clothes, colours and art "
     "style in every clip of this video. The place, the time of day, the light and the "
@@ -102,7 +102,7 @@ def mark_cuts(scene: str) -> str:
     def mark(match: re.Match) -> str:
         nonlocal count
         count += 1
-        return f"[Shot {count}] At {match.group(1)}, the camera cuts to"
+        return f"[Shot {count}] At {match.group(1) or match.group(2)}, the camera cuts to"
 
     return _BARE_CUT_AT.sub(mark, scene or "")
 
@@ -118,12 +118,37 @@ def late_cuts(scene: str, seconds: float) -> list[str]:
 _FASTEST_WORDS_PER_SECOND = 3.0
 
 
+# Somebody talking. The model gives them words whether or not any were written: "The
+# audiologist explains with a gentle hand gesture", beside "No dialogue" and "Nobody speaks
+# in this clip", came back talking in no language at all (a live reel, 2026-12-31).
+_TALKING = re.compile(
+    r"\b(?:explain(?:s|ing)?|talk(?:s|ing)?|speak(?:s|ing)?|chat(?:s|ting)?|narrat(?:es?|or|ing|ion)|"
+    r"discuss(?:es|ing)?|convers(?:es?|ing|ations?)|whisper(?:s|ing)?|voice-?overs?|"
+    r"phone calls?|on the phone|answers? (?:the|a|her|his|their) (?:phone|call))\b", re.I)
+# "nobody speaks", "without talking": the same words, saying the opposite.
+_NOT_TALKING = re.compile(r"\b(?:no|not|never|without|nobody|none|neither|nor|\w+n[’']t)\b[^.;,:\n]*", re.I)
+
+
+def talking_without_words(scene: str) -> str:
+    """The word that has somebody talking in a scene with no line, or ""."""
+    if _TAG.search(tag_lines(scene)):
+        return ""
+    found = _TALKING.search(_NOT_TALKING.sub(" ", scene or ""))
+    return found.group(0) if found else ""
+
+
 def speech_problem(scene: str, seconds: float) -> str:
     """Why this clip's lines can not be said in it, or "". Asked BEFORE anything is paid for.
 
     The case that made this: a voiceover written out again in full in each shot of the clip,
     so the narrator had to say it three times in twelve seconds.
     """
+    talking = talking_without_words(scene)
+    if talking:
+        return (f"\"{talking}\" has somebody talking, but no words are written, and the model would "
+                f"invent them in no real language. Write the exact words in <d> tags, or show "
+                f"something done in silence: a look, a hand on a shoulder, someone listening to a "
+                f"sound")
     lines = [" ".join(re.sub(r"\[[^\]]*\]", " ", line).split()).lower()
              for line in _TAG.findall(tag_lines(scene))]
     long = [line for line in lines if len(line.split()) > 3]     # "No, no!" may come back
@@ -164,7 +189,7 @@ def build_clip_prompt(scene: str, style: str = "", *, total: int = 1,
     rules = [] if cuts else [ONE_SHOT]
     if _TAG.search(scene):
         rules.append(ONLY_THESE_WORDS)
-    elif not has_spoken_line(f"{scene}\n{style}"):
+    else:                   # whoever the style mentions: with no words written, nobody talks
         rules.append(NOBODY_SPEAKS)
     parts.append(" ".join([*rules, NO_TEXT]))
     parts.append(f"SCENE: {scene}")

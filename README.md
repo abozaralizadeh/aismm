@@ -717,7 +717,10 @@ Characters can't change inside a clip, so a few long clips beat many short ones.
 in any language. So after each clip with a line, speech recognition on your own machine (free, no
 API) writes down what was said and compares it with the script. If there are words nobody wrote, or
 a big part of the line is missing, the clip is made once more, and that second try is paid for. If
-it's still wrong the agent is told not to publish it. `VIDEO_SPEECH_CHECK=0` turns this off. A line
+it's still wrong the app refuses to publish it. `VIDEO_SPEECH_CHECK=0` turns this off. Clips
+without a line are checked too: any talk in them is made up, so if the second try still talks, the
+sound is muted at that moment. A scene where somebody "explains" or "chats" without written words is
+refused before it costs anything. A line
 written twice in one clip, or too long for it, is refused before anything is rendered.
 
 **When something goes wrong.** If the model refuses a picture, the agent gets the reason and picks

@@ -120,3 +120,109 @@ def test_a_long_line_is_cut_at_a_pause_not_in_a_word():
 
 def test_speech_with_no_pause_is_simply_cut_at_the_limit():
     assert video.speech_window(_levels((12.0, 70)), 8.0) == (0.0, 8.0)
+
+
+# --- clips with no line at all (the Audiology reel, 2026-12-31) ------------------------ #
+
+SILENT = "She sits on the bed and turns her head slowly. No dialogue. Sound: quiet room tone."
+TALK = hearing.Heard(stray=[(0.1, 1.2), (3.1, 4.6), (6.3, 7.5)])
+
+
+@pytest.fixture
+def ears(monkeypatch):
+    """What the recogniser returns, set by the test."""
+    heard = {"is": hearing.Heard()}
+    monkeypatch.setattr(hearing, "enabled", lambda: True)
+    monkeypatch.setattr(hearing, "listen", lambda *a, **k: heard["is"])
+    return heard
+
+
+def test_talk_in_a_clip_without_a_line_is_a_problem(ears):
+    ears["is"] = TALK
+    assert "no line" in hearing.problem_with(SILENT, b"clip")
+    ears["is"] = hearing.Heard(stray=[(2.0, 2.4)])          # a sigh, a chair
+    assert hearing.problem_with(SILENT, b"clip") == ""
+
+
+def test_voices_the_scene_asks_for_are_left_alone(ears):
+    ears["is"] = TALK
+    assert hearing.problem_with("Children laugh in the distance.", b"clip") == ""
+    assert hearing.problem_with("She sits, no laughing. Rain.", b"clip")
+
+
+def test_talk_that_is_no_language_next_to_a_good_line_is_a_problem(ears):
+    ears["is"] = hearing.Heard("Ciao a tutti", [(6.0, 8.0)])
+    assert "no language" in hearing.problem_with(LINE.format("Ciao a tutti"), b"clip")
+    ears["is"] = hearing.Heard("Ciao a tutti", [(6.0, 6.2)])
+    assert hearing.problem_with(LINE.format("Ciao a tutti"), b"clip") == ""
+
+
+def test_stray_talk_is_what_no_word_covers():
+    assert hearing.without_words([(1.0, 4.0)], [(1.0, 2.0), (2.1, 4.0)]) == []
+    assert hearing.without_words([(1.0, 2.0), (5.0, 7.0)], [(1.0, 2.0)]) == [(5.0, 7.0)]
+    (start, end), = hearing.without_words([(1.0, 6.0)], [(1.0, 2.0)])
+    assert start == pytest.approx(2.35, abs=.06) and end == pytest.approx(6.0, abs=.06)
+
+
+def test_a_silent_clip_that_talks_twice_is_muted(film, ears, monkeypatch):
+    ears["is"] = TALK
+
+    def mute(clip, spans):
+        assert spans == TALK.stray
+        ears["is"] = hearing.Heard()
+        return clip
+    monkeypatch.setattr(video, "mute", mute)
+    result = _make([SILENT])
+    assert len(film.sent) == 2 and "muted" in result["clips"][0]["how"]
+    assert "speech_warning" not in result
+
+
+def test_a_clip_that_cannot_be_muted_is_reported(film, ears, monkeypatch):
+    ears["is"] = TALK
+    monkeypatch.setattr(video, "mute", lambda clip, spans: 1 / 0)
+    assert "Do NOT publish" in _make([SILENT])["speech_warning"]
+
+
+def test_a_line_is_never_muted(ears):
+    ears["is"] = TALK
+    assert hearing.hush(LINE.format("ciao"), b"clip") == b"clip"
+
+
+@pytest.mark.parametrize("scene", [
+    # Both scenes as the agent wrote them, shortened.
+    "The audiologist listens attentively, then explains with a gentle hand gesture. No dialogue.",
+    "Two friends chat at a table.", "She answers the phone.", "A warm narrator explains why.",
+])
+def test_somebody_talking_with_no_words_is_refused_before_paying(film, scene):
+    result = _make([scene])
+    assert result["error"] == "speech_does_not_fit" and "<d>" in result["message"]
+    assert film.sent == []
+
+
+@pytest.mark.parametrize("scene", [
+    SILENT, "Nobody on screen speaks and her lips never move.", "He walks on without talking.",
+    "They don't speak. The kettle boils.", LINE.format("ciao") + " The doctor explains it.",
+])
+def test_scenes_that_are_really_silent_pass(film, scene):
+    assert "error" not in _make([scene])
+
+
+def test_the_agent_cannot_publish_a_video_that_says_wrong_words(monkeypatch):
+    from agents.tool_context import ToolContext
+
+    from aismm.tools import publish_tool
+    published = []
+
+    async def perform(state, caption, path, *a, **k):
+        published.append(path)
+        return {"status": "published"}
+    monkeypatch.setattr(publish_tool, "perform_publish", perform)
+    tool = publish_tool._make_publish({"bad_speech": {"/a/bad.mp4"}})
+
+    def call(path):
+        args = '{"caption": "c", "asset_path": "%s"}' % path
+        context = ToolContext(context=None, tool_name="publish", tool_call_id="1",
+                              tool_arguments=args)
+        return asyncio.run(tool.on_invoke_tool(context, args))
+    assert call("/a/bad.mp4")["error"] == "wrong_speech" and published == []
+    assert call("/a/good.mp4")["status"] == "published"

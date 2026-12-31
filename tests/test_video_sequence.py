@@ -95,6 +95,8 @@ def test_a_cut_written_without_its_marker_is_marked_not_forbidden():
     assert "[Shot 3] At 00:10.500, the camera cuts to Pip" in prompt
     assert clip_prompt.ONE_SHOT not in prompt
     assert clip_prompt.late_cuts(scene, 8) == ["[Shot 3] at 00:10.500"]
+    also = clip_prompt.mark_cuts("Her ear, then cut at 00:05.000 to a side shot. At 0:08, cut to him.")
+    assert "[Shot 2] At 00:05.000, the camera cuts to a side" in also and "[Shot 3] At 0:08" in also
     # No time given: nothing to mark, but the cut is still not forbidden.
     assert clip_prompt.ONE_SHOT not in build_clip_prompt("The camera tilts, then cuts to her face.")
     # A line that only talks about cutting is no cut, and a marked scene is left alone.
@@ -106,11 +108,8 @@ def test_a_cut_written_without_its_marker_is_marked_not_forbidden():
 def test_no_invented_words_after_a_line_and_none_in_a_silent_clip():
     assert clip_prompt.ONLY_THESE_WORDS in build_clip_prompt(A)
     assert clip_prompt.NOBODY_SPEAKS in build_clip_prompt("She walks.")
-    # A narrator with no exact words is allowed to talk: neither rule may silence them.
-    told = build_clip_prompt("A warm narrator explains why the leaf floats.")
-    assert clip_prompt.NOBODY_SPEAKS not in told and clip_prompt.ONLY_THESE_WORDS not in told
-    styled = build_clip_prompt("The bell rings.", "A warm narrator tells it.")
-    assert clip_prompt.NOBODY_SPEAKS not in styled
+    # Whoever the style mentions: with no words written there is nothing to say.
+    assert clip_prompt.NOBODY_SPEAKS in build_clip_prompt("The bell rings.", "A warm narrator.")
 
 
 def test_the_scene_comes_last_so_its_sound_paragraphs_stay_last():
@@ -385,3 +384,9 @@ def test_a_speaker_without_brackets_still_keeps_their_voice(film):
     assert film.of("two")[0].voices, "clip 2 gets the voice of clip 1"
     assert "always (S1)" in film.of("two")[0].prompt
     assert "Uno S2." in film.of("one")[0].prompt, "the words themselves are never touched"
+
+
+def test_arguments_sent_as_scenes_are_not_rendered(film):
+    result = _make(["She walks.", "scene_seconds [15,15,15]", "portrait", "look", "false"])
+    assert result["error"] == "arguments_in_scenes" and film.sent == []
+    assert "error" not in _make(["Portrait of a woman by the window.", "Look at the sea: waves."])

@@ -987,6 +987,17 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   one); still bad gives `wrong_words` + `speech_warning`, and it is left out of
   `rendered_asset_paths`. No package, no model, or a crash counts as fine: a net must not stop a
   video. `VIDEO_SPEECH_CHECK=0` turns it off, and tests pin it off.
+- **A clip with NO line is where it babbles most** (Audiology reel, 2026-12-31, the run after the
+  check went live: clips 2 and 3, "explains with a gentle hand gesture. No dialogue"). The first
+  check skipped clips without a line. "Nobody speaks in this clip" WAS in the prompt and lost
+  against "explains". Three guards now, none of them the model's goodwill: (1)
+  `clip_prompt.talking_without_words` refuses a talking verb or a narrator without `<d>` words before
+  anything is paid for (3 of 4 rehearsals wrote one, and rewrote it well); (2) Silero VAD (inside
+  faster-whisper) finds talk no recognised word covers (`Heard.stray`): 1s or more is a problem,
+  with a line or without; good clips had 0.2 at most, bad ones 1.4 up. Scenes asking for laughing,
+  singing or crowds are left alone; (3) a wordless clip that talks twice is muted during the talk
+  (`hearing.hush`). A clip WITH a line is never muted, and the `publish` tool refuses its file
+  (`state["bad_speech"]`). A narrator only mentioned in the style no longer counts as speech.
 - **A voice sample is SPEECH, ending at a pause** (`video.extract_voice` / `speech_window`). It was
   the first 8 seconds of the clip: 3.6s of rain and a sentence cut in half, in that same reel.
 - **Lines are checked before rendering** (`clip_prompt.speech_problem`): one written again in each

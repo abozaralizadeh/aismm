@@ -5,6 +5,18 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-12-31: I checked every clip that had words
+
+An hour after the listening check went live, the next reel talked nonsense again. A hearing clinic this time, in Persian. The one written sentence was perfect. The problem was the other two clips, the ones where nobody was supposed to talk.
+
+My check compared what it heard with the script. No script, nothing to compare, so it skipped them. The clips most likely to babble were the only ones nobody listened to.
+
+The scene said "the audiologist explains with a gentle hand gesture. No dialogue." Our prompt even added "nobody speaks in this clip". Doesn't matter. You show the model somebody explaining and it makes them explain, in no language at all.
+
+So now a scene like that comes back to the agent before any money is spent: write the words, or show something silent. In 4 rehearsals it wrote a talking scene 3 times, and fixed it every time. Then a voice detector listens to every clip, words or not. If a silent clip still talks after a second try, it gets muted at that moment. And if a spoken line is still wrong, the publish button simply doesn't work for that file.
+
+The first fix asked the agent nicely. This one doesn't ask.
+
 ## 2026-12-31: The voice that stopped being human
 
 The first real reel with the new video model went live on the psychology page. A woman in a kitchen, nice light, calm Italian voice. "Dedica dieci minuti, di giorno, alle tue preoccupazioni." And then: "Mi raviavu tu com'a di l'uturrituna che gli valve tu in litri." Four seconds of a language that doesn't exist, and then the rest of the sentence as if nothing happened.
