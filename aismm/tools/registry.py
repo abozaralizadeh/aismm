@@ -2,7 +2,7 @@
 
 A *tool factory* is ``fn(state: dict) -> Tool | None``. Registering one makes it
 available to the manager agent on every run. Return ``None`` from a factory to
-opt out for a given run (e.g. the Sora tool disables itself when no Sora resource
+opt out for a given run (e.g. the video tool disables itself when no video resource
 is configured).
 
 Add a new capability without touching the agent::
@@ -73,7 +73,7 @@ def build_tools(state: dict, enabled: list[str] | None = None) -> list[Any]:
 
     ``enabled`` is the instruction's tool selection: ``None`` (or empty) means
     every registered tool, which is the default. Narrowing it is a way to keep an
-    instruction on task — a text-only account has no use for Sora — and to cut the
+    instruction on task — a text-only account has no use for video — and to cut the
     number of choices a smaller model has to reason about.
 
     The run's terminal tool set is chosen from the instruction's ``task_type``
@@ -81,7 +81,7 @@ def build_tools(state: dict, enabled: list[str] | None = None) -> list[Any]:
     an engage run never sees ``publish``, so the model cannot end the wrong way.
     The OTHER task's terminals are withheld outright even if the picker names them.
 
-    A factory may still return ``None`` for its own reasons (Sora with no resource
+    A factory may still return ``None`` for its own reasons (video with no resource
     configured, the Instagram tools on a non-Instagram run); that is unaffected.
     """
     wanted = set(enabled or ())

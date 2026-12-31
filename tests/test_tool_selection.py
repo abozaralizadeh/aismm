@@ -2,7 +2,7 @@
 
 Every tool is on by default. Narrowing the set keeps an instruction on task and
 cuts the number of choices a smaller model has to weigh — a text-only account has
-no use for the Sora tools. The one thing that must never be withheld is the
+no use for the video tools. The one thing that must never be withheld is the
 ability to END a run.
 """
 import pytest
@@ -91,7 +91,7 @@ def test_always_on_for_selects_by_task():
 
 
 def test_a_factory_may_still_opt_out_for_its_own_reasons(store):
-    """Selection is separate from a tool disabling itself (Sora unconfigured,
+    """Selection is separate from a tool disabling itself (video unconfigured,
     the Instagram tools on a non-Instagram run)."""
     account = store.upsert_account(
         Account(platform=PlatformName.twitter, handle="x", external_id="1"),

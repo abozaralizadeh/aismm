@@ -4,7 +4,7 @@ Unlike Instagram, X and YouTube, TikTok does **not** expose a comment
 list/reply API to general third-party apps: the comment endpoints are part of a
 restricted programme that requires TikTok's audit and a comment scope most apps
 never get. Rather than ship reply tools that would 4xx on every call — or, worse,
-quietly do nothing — this module keeps the same self-opt-out shape the Sora tool
+quietly do nothing — this module keeps the same self-opt-out shape the video tool
 uses when unconfigured: the factories return ``None`` (so no TikTok comment tools
 are ever built) and log ONCE, clearly, that TikTok engagement is unavailable
 without the gated scope. That way an engage run on a TikTok account fails with a

@@ -12,7 +12,7 @@ Two lessons carried over from AIBlog:
   the run ``state`` and closed by ``manager_agent`` in a ``finally``.
 * **Chromium binaries are a separate install** (``playwright install chromium``).
   Without them the factory returns ``None`` and the agent simply works without
-  the tool, as with Sora when unconfigured.
+  the tool, as with video when unconfigured.
 
 ...and one of our own: **headless Chromium announces itself in its User-Agent,
 and that word alone gets the request refused.** See ``_browser_user_agent``.

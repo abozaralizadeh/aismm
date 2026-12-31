@@ -1,7 +1,7 @@
 """Keeping the local disk as a cache, not an archive.
 
 Reported: the VM filled up. Every asset the agent ever generated was kept on
-local disk forever — a Sora clip is tens of MB — and once the disk is full the
+local disk forever — a video clip is tens of MB — and once the disk is full the
 next run cannot write its media and neither can anything else.
 
 With blob storage configured the local folder is a cache: ``read_bytes`` already

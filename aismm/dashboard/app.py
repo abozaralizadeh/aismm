@@ -22,7 +22,9 @@ from flask import (
 from markupsafe import Markup, escape
 from werkzeug.utils import secure_filename
 
-from ..config import YOUTUBE_PRIVACY_CHOICES, settings
+from ..config import (
+    DEFAULT_VIDEO_MODEL, YOUTUBE_PRIVACY_CHOICES, settings, video_resolution,
+)
 from ..assets import browser_url, public_url
 from .. import (attachments, cooldown, data_deletion, llm_access, schedules, stuck,
                tokens, video_style, workspaces)
@@ -2000,7 +2002,7 @@ def create_app() -> Flask:
 
         The usual reason a run failed is the publish step, not the content: a
         rate limit, an expired token, X out of API credits. Re-running the agent
-        for that costs a fresh Sora clip or image and produces *different*
+        for that costs a fresh video clip or image and produces *different*
         content than the one already reviewed.
         """
         store = get_store()
@@ -2324,7 +2326,7 @@ def create_app() -> Flask:
     # ---- settings -------------------------------------------------------- #
     @app.route("/settings")
     def settings_view():
-        from ..tools import sora_config
+        from ..tools import video_config
         store = get_store()
         _ensure_env_llm_config()               # owner-only inside; materialises .env row
         _ensure_env_provider_config("image")
@@ -2351,7 +2353,7 @@ def create_app() -> Flask:
                 | {w.created_by for w in all_ws if w.created_by}
             )
         return render_template("settings.html", settings=settings, platforms=_platforms_view(),
-                               sora_enabled=sora_config.enabled(),
+                               video_enabled=video_config.enabled(),
                                image_enabled=settings.image.enabled,
                                owned_configs=owned, shared_configs=shared,
                                image_owned=img_owned, image_shared=img_shared,
@@ -2490,11 +2492,11 @@ def create_app() -> Flask:
         return redirect(url_for("settings_view"))
 
     # --- image / video (ProviderConfig) CRUD + share ------------------------ #
-    def _sora_rows(form) -> tuple[list[str], list[str], list[str]]:
+    def _pool_rows(form) -> tuple[list[str], list[str], list[str]]:
         """``(endpoints, models, keys)`` from the settings page's row editor.
 
         The pool is stored as three CSVs (``endpoints_csv`` / ``models_csv`` /
-        ``keys_csv``) because that is what ``sora_config`` reads — but three
+        ``keys_csv``) because that is what ``video_config`` reads — but three
         comma-separated boxes that have to line up BY POSITION is a format an
         operator can only get right by counting commas across all three, and
         getting it wrong sends one resource's key to another. One resource per
@@ -2513,7 +2515,7 @@ def create_app() -> Flask:
             if not endpoint:            # the blank row at the end is not a resource
                 continue
             rows[0].append(endpoint)
-            rows[1].append(at(models, index) or "sora-2")
+            rows[1].append(at(models, index) or DEFAULT_VIDEO_MODEL)
             rows[2].append(at(keys, index))
         return rows
 
@@ -2568,9 +2570,9 @@ def create_app() -> Flask:
             key = f.get("api_key", "").strip()
             secrets = {"api_key": key} if key else None
         else:
-            endpoints, models, keys = _sora_rows(f)
+            endpoints, models, keys = _pool_rows(f)
             if not endpoints:
-                flash("A video connection needs at least one Sora resource.", "error")
+                flash("A video connection needs at least one video resource.", "error")
                 return redirect(url_for("settings_view"))
             # The stored keys line up with the stored endpoints BY POSITION and are
             # never echoed back, so they can only be kept as a set: the moment the
@@ -2580,18 +2582,18 @@ def create_app() -> Flask:
             known = [e.strip() for e in cfg.config.get("endpoints_csv", "").split(",")
                      if e.strip()]
             if typed and len(typed) != len(keys):
-                flash("Every Sora resource needs its own API key. The stored keys are "
+                flash("Every video resource needs its own API key. The stored keys are "
                       "replaced as a set, so typing one means typing them all.", "error")
                 return redirect(url_for("settings_view"))
             if not typed and known != endpoints:
-                flash("Type an API key for each Sora resource." if not known else
+                flash("Type an API key for each video resource." if not known else
                       "The resource list changed, so the stored keys no longer line up "
                       "with it — type each resource's API key again.", "error")
                 return redirect(url_for("settings_view"))
             cfg.set_config({
                 "endpoints_csv": ", ".join(endpoints),
                 "models_csv": ", ".join(models),
-                "api_version": f.get("api_version", "").strip() or "preview",
+                "resolution": video_resolution(f.get("resolution")),
                 "max_attempts": f.get("max_attempts", "").strip() or "0",
             })
             secrets = {"keys_csv": ", ".join(keys)} if typed else None

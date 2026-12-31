@@ -233,12 +233,12 @@ restart to change it. Everything under <em>connections</em> is editable here.</p
   {% set c = cfg.config if cfg else {} %}
   <label>Name
     <input type="text" name="name" value="{{ cfg.name if cfg else '' }}"
-           placeholder="e.g. My Sora pool" required>
+           placeholder="e.g. My video pool" required>
   </label>
   {% set eps = (c.get('endpoints_csv', '') if cfg else '').split(',') | map('trim') | select | list %}
   {% set mods = (c.get('models_csv', '') if cfg else '').split(',') | map('trim') | select | list %}
   <div class="field">
-    <span class="field-label">Sora resources</span>
+    <span class="field-label">video resources</span>
     <div class="repeat repeat-3" data-repeat>
       <div class="repeat-head small muted" aria-hidden="true">
         <span>Endpoint</span><span>Model</span><span>API key</span><span></span>
@@ -247,9 +247,9 @@ restart to change it. Everything under <em>connections</em> is editable here.</p
         {% for i in range(eps|length + 1) %}
           <div class="repeat-row" data-repeat-row>
             <input type="url" name="pool_endpoint" value="{{ eps[i] if i < eps|length else '' }}"
-                   placeholder="https://a.openai.azure.com" aria-label="Endpoint">
+                   placeholder="https://my-resource.services.ai.azure.com" aria-label="Endpoint">
             <input type="text" name="pool_model" value="{{ mods[i] if i < mods|length else '' }}"
-                   placeholder="sora-2" aria-label="Model">
+                   placeholder="Fal-MiniMax-H3-Max" aria-label="Model">
             <input type="password" name="pool_key" autocomplete="new-password"
                    placeholder="{{ 'stored' if i < eps|length else '' }}" aria-label="API key"
                    data-repeat-blank-placeholder>
@@ -260,13 +260,18 @@ restart to change it. Everything under <em>connections</em> is editable here.</p
       </div>
       <button type="button" class="btn small" data-repeat-add hidden>+ Add a resource</button>
     </div>
-    <span class="hint">One Azure resource per row; a job stays on the resource that
-      created it, so the pool balances between runs. Keys are encrypted and never shown
+    <span class="hint">One Azure AI Foundry resource per row, with its deployment name as the
+      model. Clips are spread over all of them. Keys are encrypted and never shown
       back — leave every key blank to keep the stored ones, or type them all at once
       (they are stored aligned to the endpoints, so a changed list needs them again).</span>
   </div>
-  <label>API version
-    <input type="text" name="api_version" value="{{ c.api_version if cfg else 'preview' }}">
+  <label>Resolution
+    <select name="resolution">
+      {% for value, label in [("480P", "480P (cheapest)"), ("768P", "768P (native, recommended)"),
+                              ("1080P", "1080P (upscaled, about twice the price)")] %}
+        <option value="{{ value }}" {% if (c.get('resolution') or '768P') == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
   </label>
   <label>Max attempts (0 = auto)
     <input type="number" name="max_attempts" min="0" value="{{ c.max_attempts if cfg else '0' }}">
@@ -373,9 +378,9 @@ restart to change it. Everything under <em>connections</em> is editable here.</p
                     "save_provider_config", "delete_provider_config", "share_provider_config",
                     "image model above") }}
 
-{{ provider_section("Video (Sora)", "video", video_fields, video_owned, video_shared,
+{{ provider_section("Video", "video", video_fields, video_owned, video_shared,
                     "save_provider_config", "delete_provider_config", "share_provider_config",
-                    "Sora pool above") }}
+                    "video pool above") }}
 
 {{ provider_section("Git", "git", git_fields, git_owned, git_shared,
                     "save_provider_config", "delete_provider_config", "share_provider_config",

@@ -1,9 +1,9 @@
-"""``generate_video`` — Sora 2 video generation as an agent tool.
+"""``generate_video``: one clip as an agent tool.
 
-Deterministic work only (no LLM calls inside the tool, per the SandBox rule): it
-renders a clip, saves it to the assets dir, records it on the run ``state``, and
-returns a reference the agent then passes to ``publish``. Disables itself (factory
-returns ``None``) when no Sora resource is configured.
+Deterministic work only (no LLM calls inside the tool): it renders a clip, saves it to the
+assets dir, records it on the run ``state``, and returns a reference the agent then passes
+to ``publish``. Disables itself (factory returns ``None``) when no video resource is
+configured.
 """
 from __future__ import annotations
 
@@ -12,127 +12,126 @@ import logging
 
 from agents import function_tool
 
+from .. import media, video
 from ..assets import public_url, save_bytes
-from .. import video
 from ..video_style import resolve_style, speech_check
-from . import sora_config
+from . import video_config
+from .clip_prompt import build_clip_prompt, late_cuts
 from .registry import register_tool
-from .sora_client import (
-    create_clip_with_failover, format_http_error, load_reference_image,
-    looks_like_reference_rejection,
-)
+from .video_client import ClipRefused, ClipRequest, create_clip_with_failover, load_picture
 
 logger = logging.getLogger("aismm.tools.video")
 
-# Circuit breaker: stop hammering Sora if it keeps failing within one run.
+# Circuit breaker: stop hammering the model if it keeps failing within one run.
 _MAX_VIDEO_FAILURES = 2
 
+LOOK_ROLE = ("Image {n} shows the characters and the look of this scene: keep their design, "
+             "clothes, colours and art style exactly, but do not show the picture itself, its "
+             "borders, its panels or any writing in it.")
+SHAPE_NOTE = ("{path} is too far from the clip's shape to open it, so it was used for the look "
+              "only. Make opening pictures in the clip's own shape (9:16 or 16:9).")
 
-def _load_reference(asset_path: str, size: str):
-    reference, note = load_reference_image(asset_path, size)
-    if asset_path and reference is None:
-        logger.warning("Reference %s unusable: %s", asset_path, note)
-    return reference, note
 
-
-async def perform_generate_video(state: dict, prompt: str, *, seconds: int = 8,
-                                 orientation: str = "portrait",
-                                 reference_asset_path: str = "") -> dict:
+async def perform_generate_video(state: dict, prompt: str, *, style: str = "", seconds: int = 10,
+                                 orientation: str = "portrait", reference_asset_path: str = "",
+                                 reference_use: str = "look") -> dict:
     """Render one clip and record it on the run state (extracted for testability)."""
     if state.get("video_failures", 0) >= _MAX_VIDEO_FAILURES:
         return {"error": "video_circuit_open",
                 "message": "Video generation failed repeatedly this run; proceed without video."}
-    size = (sora_config.SIZE_PORTRAIT if orientation.lower().startswith("p")
-            else sora_config.SIZE_LANDSCAPE)
-    secs = sora_config.normalize_seconds(seconds)
+    aspect = video_config.aspect_ratio(orientation)
+    length = video_config.clamp_seconds(seconds)
+    late = late_cuts(prompt, length)
+    if late:
+        return {"error": "cut_past_the_end",
+                "message": f"{', '.join(late)} is not inside a {length}s clip. Move the cut or "
+                           f"make the clip longer. Nothing was rendered."}
 
-    reference, reference_note = _load_reference(reference_asset_path, size)
-    used_reference = reference is not None
-    # Shared by the two attempts below so the retry without the picture does not
-    # re-ask a resource that has already proved it cannot serve Sora at all.
-    unusable_resources: dict[str, str] = {}
+    picture, note = await asyncio.to_thread(load_picture, reference_asset_path)
+    opening = None
+    if picture and reference_use.strip().lower().startswith(("open", "first", "frame")):
+        opening = await asyncio.to_thread(media.opening_frame, picture, aspect)
+        if opening is None:
+            note = SHAPE_NOTE.format(path=reference_asset_path)
+    looks = (picture,) if picture and opening is None else ()
+    request = ClipRequest(
+        build_clip_prompt(prompt, style, pictures=[LOOK_ROLE.format(n=1)] if looks else None,
+                          opens_on_picture=opening is not None),
+        length, aspect, first_frame=opening, images=looks)
     try:
-        # Load-balanced across the Sora pool; fails over to another resource.
-        mp4, job_id, resource = await create_clip_with_failover(
-            prompt, secs, size, ref_image_bytes=reference,
-            unusable=unusable_resources)
+        mp4, _resource = await create_clip_with_failover(request)
+    except ClipRefused as exc:
+        # The model read the request and said no. That is a question for the agent, not a
+        # broken service, so it does not count toward the circuit breaker.
+        what = ("the picture: pass a different one, or none"
+                if exc.about_input and picture else "the wording: rewrite the scene")
+        logger.info("generate_video refused: %s", exc)
+        return {"error": "video_refused", "reason": str(exc),
+                "message": f"The video model refused {what}. Do not send the same thing again."}
     except Exception as exc:  # noqa: BLE001
-        detail = format_http_error(exc) if hasattr(exc, "response") else str(exc)
-        # Sora refuses an input_reference containing human faces. Losing the clip
-        # entirely over that is worse than losing the reference — but the agent
-        # has to be told, or it will caption a clip that never used the picture.
-        if reference is not None and looks_like_reference_rejection(detail):
-            logger.info("Sora refused the reference image (%s); generating from the "
-                        "prompt alone", detail[:160])
-            reference_note = ("Sora refused the reference image (it rejects human faces); "
-                              "the clip was generated from the prompt alone.")
-            used_reference = False
-            try:
-                mp4, job_id, resource = await create_clip_with_failover(
-                    prompt, secs, size, unusable=unusable_resources)
-            except Exception as retry_exc:  # noqa: BLE001
-                state["video_failures"] = state.get("video_failures", 0) + 1
-                logger.warning("generate_video failed: %s", retry_exc)
-                return {"error": "video_generation_failed", "message": str(retry_exc)}
-        else:
-            state["video_failures"] = state.get("video_failures", 0) + 1
-            logger.warning("generate_video failed: %s", exc)
-            return {"error": "video_generation_failed", "message": str(exc)}
+        state["video_failures"] = state.get("video_failures", 0) + 1
+        logger.warning("generate_video failed: %s", exc)
+        return {"error": "video_generation_failed", "message": str(exc)}
 
-    # Sora returns the moov atom at the END of the file; a browser then stalls
-    # part-way through playback while it seeks back for metadata. Remux to
-    # faststart (moov first) so the dashboard <video> plays through. Cheap
-    # (-c copy) and best-effort — a failure returns the original bytes.
+    # Browsers stall part-way through a file whose index is at the end. Cheap (no
+    # re-encode) and best effort: a failure returns the original bytes.
+    real, size = float(length), ""
     if video.ffmpeg_available():
         mp4 = await asyncio.to_thread(video.ensure_faststart, mp4)
+        real = round(await asyncio.to_thread(video.duration_seconds, mp4), 1) or real
+        size = await asyncio.to_thread(video.frame_size, mp4)
     path = save_bytes(mp4, "mp4")
-    # Keep the serving endpoint + job id on the asset: a Sora job is only
-    # addressable on the resource that created it (poll/download/remix).
     asset = {"path": path, "kind": "video", "public_url": public_url(path),
-             "seconds": secs, "size": size,
-             "sora_endpoint": resource["endpoint"], "sora_job_id": job_id}
+             "seconds": real, "size": size}
     state.setdefault("assets", []).append(asset)
-    result = {"asset_path": path, "public_url": asset["public_url"],
-              "kind": "video", "seconds": secs, "size": size}
+    result = {"asset_path": path, "public_url": asset["public_url"], "kind": "video",
+              "duration_seconds": real, "size": size}
     if reference_asset_path:
-        result["reference_used"] = used_reference
-        if reference_note:
-            result["reference_note"] = reference_note
+        result["reference_used"] = ("opening" if opening else "look" if picture else "none")
+        if note:
+            result["reference_note"] = note
     return result
 
 
 def _make_generate_video(state: dict):
-    if not sora_config.enabled():
+    if not video_config.enabled():
         return None
 
     @function_tool
-    async def generate_video(prompt: str, seconds: int = 8, orientation: str = "portrait",
-                             reference_asset_path: str = "", wordless: bool = False) -> dict:
-        """Generate a short social video clip with Sora 2.
+    async def generate_video(prompt: str, seconds: int = 10, orientation: str = "portrait",
+                             reference_asset_path: str = "", reference_use: str = "look",
+                             wordless: bool = False) -> dict:
+        """Make ONE video clip with sound, from 2 to 15 seconds.
+
+        For anything longer use ``create_video_sequence``. One clip can already hold a few
+        shots, so a video of 15 seconds or less belongs here.
 
         Args:
-            prompt: Vivid description of the clip (scene, subject, motion, mood).
-                Do NOT ask for on-screen text/captions/logos — add those as the
-                post caption instead.
-            seconds: Desired clip length; snapped to Sora's 4, 8, or 12s.
-            orientation: "portrait" (9:16 — Reels/TikTok/Shorts) or "landscape"
-                (16:9 — YouTube/X). Choose to match the target platform.
-            reference_asset_path: An IMAGE to build the clip from — an
-                ``asset_path`` from ``save_media``, ``generate_image`` or a
-                reference attachment. The real picture is sent to Sora, so use
-                this whenever you want the clip to look like something you
-                already have; do NOT describe the image in the prompt instead,
-                which throws away everything the picture actually shows. It is
-                fitted to the clip size for you.
-            wordless: Leave False. A clip needs a spoken line (in quotes) or a
-                narrator, or it is refused before anything is rendered. Set True
-                ONLY when the brief, the operator note or the Video style asks for
-                no words; it is recorded on the run.
+            prompt: The scene in full: who is in it (looks, clothes), where, what happens in
+                order, what the camera does. Rules the model follows:
+                - Cut inside the clip with ``[Shot 2] At 00:05.000, the camera cuts to ...``.
+                  Without such a marker the clip is one continuous shot.
+                - Speech: name the speaker, describe the voice, give them an ID, then the
+                  exact words with their language: ``The woman with a warm, low voice (S1)
+                  says: <d>[Italian] Buongiorno a tutti.</d>`` A narrator "says in an
+                  off-screen voiceover".
+                - No on-screen text, captions or logos: those go in the post caption.
+            seconds: Any whole number from 2 to 15. Count about 2 words a second for speech.
+            orientation: "portrait" (9:16, Reels/TikTok/Shorts), "landscape" (16:9,
+                YouTube/X) or "square".
+            reference_asset_path: A picture to build the clip from: an ``asset_path`` from
+                ``save_media``, ``generate_image`` or a reference attachment. Pictures of
+                people are fine. Use it instead of describing the picture in words.
+            reference_use: "look" (default) keeps the characters and style of the picture in
+                a newly staged scene. "opening" makes the clip START on that exact picture
+                and animate it; the picture must have the clip's shape.
+            wordless: Leave False. A clip needs a spoken line or a narrator, or it is refused
+                before anything is rendered. Set True ONLY when the brief, the operator note
+                or the Video style asks for no words; it is recorded on the run.
 
-        Returns ``asset_path`` and ``public_url`` to pass to ``publish``. When a
-        reference was given, ``reference_used`` says whether Sora accepted it —
-        it refuses images containing human faces, and the clip is then generated
-        from the prompt alone.
+        Returns ``asset_path`` for ``publish`` and the real ``duration_seconds``.
+        ``error="video_refused"`` means the model objected to the picture or the wording:
+        change that and call again.
         """
         # A Video style pinned on the instruction applies to single clips too: the
         # operator wrote it for every video of this instruction, not just sequences.
@@ -140,11 +139,9 @@ def _make_generate_video(state: dict):
         refused = speech_check(state, [prompt, style], wordless)
         if refused:
             return refused
-        if style:
-            prompt = f"STYLE: {style}\n{prompt}"
         result = await perform_generate_video(
-            state, prompt, seconds=seconds, orientation=orientation,
-            reference_asset_path=reference_asset_path)
+            state, prompt, style=style, seconds=seconds, orientation=orientation,
+            reference_asset_path=reference_asset_path, reference_use=reference_use)
         if style and result.get("asset_path"):
             result["style_source"] = "instruction"
         return result

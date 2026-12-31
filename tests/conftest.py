@@ -32,8 +32,8 @@ _TEST_ENV = {
     "AUTH_OWNER_EMAILS": "",
     # Never write into the developer's real data dir.
     "AISMM_DATA_DIR": tempfile.mkdtemp(prefix="aismm-tests-"),
-    # Sora failover attempts must not depend on a real pool being configured.
-    "SORA_MAX_ATTEMPTS": "0",
+    # video failover attempts must not depend on a real pool being configured.
+    "VIDEO_MAX_ATTEMPTS": "0",
     # Metrics-refresh window is read at import; pin it so a developer's .env
     # cannot change what the feedback-loop tests see.
     "METRICS_REFRESH_DAYS": "30",
@@ -63,14 +63,14 @@ def store(tmp_path):
     return LocalStore(db_url=f"sqlite:///{tmp_path/'test.sqlite'}")
 
 @pytest.fixture(autouse=True)
-def _forget_sora_pool_health():
-    """The Sora pool's health memory is process-wide by design — it has to
+def _forget_video_pool_health():
+    """The video pool's health memory is process-wide by design — it has to
     outlive a run to be worth anything — so it must be cleared between tests or
     one test's dead resource is another's mystery skip."""
-    from aismm.tools import sora_client, sora_config
+    from aismm.tools import video_client, video_config
 
-    sora_config.reset_health()
-    sora_client._reported_skips.clear()      # the "say it when it changes" latch
+    video_config.reset_health()
+    video_client._reported_skips.clear()      # the "say it when it changes" latch
     yield
-    sora_config.reset_health()
-    sora_client._reported_skips.clear()
+    video_config.reset_health()
+    video_client._reported_skips.clear()

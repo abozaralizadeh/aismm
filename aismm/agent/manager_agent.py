@@ -13,7 +13,7 @@ from agents import Agent, Runner, trace
 from agents.exceptions import ModelBehaviorError
 
 from ..attachments import build_agent_input, looks_like_unsupported_file_input
-from ..config import SoraSettings, settings
+from ..config import VideoSettings, settings
 from ..llm import STATELESS_RUN_CONFIG, agent_model_settings, build_model_for
 from ..llm_access import can_select, env_config, env_provider_config
 from ..models import (
@@ -22,7 +22,7 @@ from ..models import (
 )
 from ..platforms.registry import get_platform
 from ..store.base import Store
-from ..tools import build_tools, sora_config
+from ..tools import build_tools, video_config
 from ..tools.browse_tool import close_browser
 from .memory import maybe_compact
 from .prompts import (AUTO_INSTRUCTIONS, ENGAGEMENT_INSTRUCTIONS, MANAGER_INSTRUCTIONS,
@@ -146,7 +146,7 @@ def _resolve_model(instruction: Instruction, store: Store):
 
 
 def _resolve_provider(instruction: Instruction, store: Store, kind: str):
-    """Resolve the image/video (Sora) connection this instruction may use, or ``None``.
+    """Resolve the image/video connection this instruction may use, or ``None``.
 
     Mirrors ``_resolve_model``'s access gate, but image/video are OPTIONAL: ``None``
     just leaves the generation tool absent (an unconfigured, deleted or inaccessible
@@ -171,7 +171,7 @@ def _resolve_provider(instruction: Instruction, store: Store, kind: str):
     if not can_select(cfg, creator, member_ids, is_owner=is_owner):
         return None
     return (store.resolve_image_settings(cfg_id) if kind == "image"
-            else store.resolve_sora_settings(cfg_id))
+            else store.resolve_video_settings(cfg_id))
 
 
 def _resolve_git(instruction: Instruction, store: Store):
@@ -271,16 +271,16 @@ async def run_for_account(account: Account, instruction: Instruction, store: Sto
         return {"error": "no_llm", "message": _NO_LLM_MESSAGE}
     state["model"] = model
     # Image/video connections are OPTIONAL — None just disables the generation
-    # tool. Resolve BEFORE build_tools (which gates those tools) and make the Sora
-    # pool active for the whole run via the ContextVar; an empty SoraSettings when
-    # None means "no accessible video connection", so the Sora tools stay off
+    # tool. Resolve BEFORE build_tools (which gates those tools) and make the video
+    # pool active for the whole run via the ContextVar; an empty VideoSettings when
+    # None means "no accessible video connection", so the video tools stay off
     # rather than silently falling back to the .env pool. Reset in the finally.
     state["image_settings"] = _resolve_provider(instruction, store, "image")
-    sora_settings = _resolve_provider(instruction, store, "video")
-    state["sora_settings"] = sora_settings
+    video_settings = _resolve_provider(instruction, store, "video")
+    state["video_settings"] = video_settings
     state["git_settings"] = _resolve_git(instruction, store)
-    sora_token = sora_config._ACTIVE.set(
-        sora_settings if sora_settings is not None else SoraSettings())
+    video_token = video_config._ACTIVE.set(
+        video_settings if video_settings is not None else VideoSettings())
     instruction_state = store.get_state(instruction.id)
     attachments = store.list_instruction_files(instruction.id)
     state["attachments"] = attachments
@@ -471,8 +471,8 @@ async def run_for_account(account: Account, instruction: Instruction, store: Sto
             # Tear the browser down inside THIS event loop (the AIBlog lesson): a
             # Chromium subprocess finalized later by GC raises "Event loop is closed".
             await close_browser(state)
-            # Drop the per-run Sora pool so it never bleeds into the next run's context.
-            sora_config._ACTIVE.reset(sora_token)
+            # Drop the per-run video pool so it never bleeds into the next run's context.
+            video_config._ACTIVE.reset(video_token)
 
         if not state.get("memory_written"):
             logger.warning("Agent did NOT update memory for instruction %s — the next run "

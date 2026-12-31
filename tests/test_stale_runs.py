@@ -126,10 +126,10 @@ def test_the_error_says_what_happened_and_what_to_do(store, setup):
 def test_an_existing_error_is_kept(store, setup):
     instruction, account = setup
     stranded = _run(store, instruction, account, age_seconds=999_999)
-    stranded.error = "Sora timed out"
+    stranded.error = "Video timed out"
     store.update_run(stranded)
     orchestrator.reap_stale_runs(store)
-    assert "Sora timed out" in store.get_run(stranded.id).error
+    assert "Video timed out" in store.get_run(stranded.id).error
 
 
 # --- the startup sweep ---------------------------------------------------------------- #

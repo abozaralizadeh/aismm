@@ -20,7 +20,7 @@ Two rules this module follows, both learned the hard way:
 * **Always surface Graph's error body.** ``raise_for_status`` alone reports only
   "400 Bad Request"; the JSON body carries the message, ``code``/``error_subcode``
   and ``fbtrace_id`` that actually identify the problem (same reasoning as
-  ``sora_client.format_http_error``).
+  ``video_client.format_http_error``).
 """
 from __future__ import annotations
 
@@ -965,7 +965,7 @@ class Instagram(SocialPlatform):
     # These are what turn the agent from a publisher into a manager: it can see
     # what it already posted (so it doesn't repeat itself), read and answer
     # comments, check how a post performed, and — importantly — check the
-    # publishing quota BEFORE spending a Sora clip on a post that cannot be
+    # publishing quota BEFORE spending a video clip on a post that cannot be
     # published for another 20 hours.
     # ------------------------------------------------------------------ #
     async def _graph_get(self, access_token: str, path: str, params: dict) -> dict:

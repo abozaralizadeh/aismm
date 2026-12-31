@@ -1,7 +1,7 @@
 """Agent tools.
 
 Importing this package registers the built-in tool factories with the registry
-(web search, Sora video, image generation, publishing). Add your own by calling
+(web search, video, image generation, publishing). Add your own by calling
 :func:`aismm.tools.registry.register_tool` — see ``registry.py``.
 """
 from __future__ import annotations

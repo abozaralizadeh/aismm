@@ -63,7 +63,7 @@ class PublishMode(str, enum.Enum):
 
 class MediaPref(str, enum.Enum):
     auto = "auto"      # let the agent decide (text / image / video)
-    video = "video"    # prefer a generated Sora video
+    video = "video"    # prefer a generated video
     image = "image"    # prefer a generated image
     text = "text"      # text-only
 
@@ -208,7 +208,7 @@ class Instruction(SQLModel, table=True):
     # Resolved + access-checked per run in agent/manager_agent; a run whose
     # selected connection is not accessible fails with a clear "no LLM" error.
     llm_config_id: str = ""
-    # Which image / video (Sora) generation connection this instruction's runs use
+    # Which image / video generation connection this instruction's runs use
     # (``ProviderConfig.id``). Empty means the deployment default (the ``.env``
     # sentinel). Unlike the LLM these are OPTIONAL: an unconfigured default just
     # leaves the generation tool absent, so there is no "no connection" failure.
@@ -221,7 +221,7 @@ class Instruction(SQLModel, table=True):
     # The `style` block repeated in every shot of every video (see aismm/video_style.py).
     # `video_style` is the OPERATOR's: when set it is used verbatim and the agent's own
     # style is ignored. `last_video_style` is written by CODE after each video, so the style
-    # actually sent to Sora is always visible on the form instead of hidden in memory.
+    # actually sent to the video model is always visible on the form instead of hidden in memory.
     video_style: str = ""
     last_video_style: str = ""
     # Whether the look carries over from run to run. Off: no Video style reaches the
@@ -317,7 +317,7 @@ class Run(SQLModel, table=True):
     asset_path: str = ""
     # The FULL media set and placement this run tried to publish, so a failed
     # publish can be sent again exactly as it was — without re-running the agent
-    # and paying for a fresh Sora clip or image to fix, say, a billing error.
+    # and paying for a fresh video clip or image to fix, say, a billing error.
     # asset_path keeps the first for previews and backwards compatibility.
     asset_paths_json: str = "[]"
     placement: str = "feed"
@@ -456,9 +456,9 @@ class PlatformApp(SQLModel, table=True):
 # user-created connection — its credentials still come from ``settings.llm``.
 ENV_LLM_ID = "env"
 
-# The deployment ``.env`` image and video (Sora) connections are single sentinel
+# The deployment ``.env`` image and video connections are single sentinel
 # rows too, mirroring ENV_LLM_ID: their config/secret fields are empty and
-# resolution reads ``settings.image`` / ``settings.sora``. Owner-owned, so nobody
+# resolution reads ``settings.image`` / ``settings.video``. Owner-owned, so nobody
 # else can reshare them. See ``ProviderConfig`` and ``llm_access.env_provider_config``.
 ENV_IMAGE_ID = "env-image"
 ENV_VIDEO_ID = "env-video"
@@ -532,7 +532,7 @@ _ENV_PROVIDER_IDS = {"image": ENV_IMAGE_ID, "video": ENV_VIDEO_ID}
 
 
 class ProviderConfig(SQLModel, table=True):
-    """A user-managed IMAGE or VIDEO (Sora) generation connection.
+    """A user-managed IMAGE or VIDEO generation connection.
 
     The same sharing model as :class:`LLMConfig` (own / workspace-shared /
     owner-people-shared, ``.env`` sentinel as the deployment default), but for the

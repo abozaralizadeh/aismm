@@ -13,7 +13,7 @@ Instagram offers lives here, because an account manager does more than post:
 * ``instagram_insights`` — how a post or the account performed, so the brief
   "post what works" has something to work from.
 * ``instagram_publishing_limit`` — how much of the rolling 24h quota is left.
-  Worth checking BEFORE spending a Sora clip on a post that cannot go out for
+  Worth checking BEFORE spending a video clip on a post that cannot go out for
   another twenty hours.
 * ``instagram_profile`` — follower/media counts and the bio.
 * ``instagram_mentions`` — posts that tagged this account.

@@ -123,7 +123,7 @@ def test_create_video_sequence_uses_the_pinned_style(store, monkeypatch):
         return {"asset_path": "x.mp4"}
 
     monkeypatch.setattr(sequence_tool, "perform_create_sequence", fake_perform)
-    monkeypatch.setattr(sequence_tool.sora_config, "enabled", lambda: True)
+    monkeypatch.setattr(sequence_tool.video_config, "enabled", lambda: True)
     state = {"instruction": instr, "store": store}
     tool = sequence_tool._make_create_sequence(state)
     out = _invoke(tool, scenes=[LINE, "b"], style="Looks only: no voice, no narrator.")
@@ -143,7 +143,7 @@ def test_create_video_sequence_records_the_agents_own_style(store, monkeypatch):
         return {"asset_path": "x.mp4"}
 
     monkeypatch.setattr(sequence_tool, "perform_create_sequence", fake_perform)
-    monkeypatch.setattr(sequence_tool.sora_config, "enabled", lambda: True)
+    monkeypatch.setattr(sequence_tool.video_config, "enabled", lambda: True)
     tool = sequence_tool._make_create_sequence({"instruction": instr, "store": store})
     out = _invoke(tool, scenes=[LINE], style="agent's own look")
 
@@ -158,10 +158,10 @@ def test_a_failed_video_records_nothing(store, monkeypatch):
     instr = store.upsert_instruction(Instruction(name="I"))
 
     async def fake_perform(state, scenes, *, style, **_kw):
-        return {"error": "sora_failed", "message": "no"}
+        return {"error": "video_failed", "message": "no"}
 
     monkeypatch.setattr(sequence_tool, "perform_create_sequence", fake_perform)
-    monkeypatch.setattr(sequence_tool.sora_config, "enabled", lambda: True)
+    monkeypatch.setattr(sequence_tool.video_config, "enabled", lambda: True)
     tool = sequence_tool._make_create_sequence({"instruction": instr, "store": store})
     _invoke(tool, scenes=[LINE], style="never rendered")
     assert store.get_instruction(instr.id).last_video_style == ""
@@ -172,16 +172,16 @@ def test_generate_video_prefixes_the_pinned_style(monkeypatch):
 
     seen = {}
 
-    async def fake_perform(state, prompt, **_kw):
-        seen["prompt"] = prompt
+    async def fake_perform(state, prompt, *, style="", **_kw):
+        seen["prompt"], seen["style"] = prompt, style
         return {"asset_path": "x.mp4"}
 
     monkeypatch.setattr(video_tool, "perform_generate_video", fake_perform)
-    monkeypatch.setattr(video_tool.sora_config, "enabled", lambda: True)
+    monkeypatch.setattr(video_tool.video_config, "enabled", lambda: True)
     tool = video_tool._make_generate_video(
         {"instruction": Instruction(name="I", video_style=PINNED)})
     out = _invoke(tool, prompt=f"The puppy waves. {LINE}")
-    assert seen["prompt"].startswith(f"STYLE: {PINNED}")
+    assert seen["style"] == PINNED
     assert seen["prompt"].endswith(LINE)
     assert out["style_source"] == "instruction"
 

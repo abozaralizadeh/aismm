@@ -9,7 +9,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 
-from ..config import GitSettings, ImageSettings, LLMSettings, SoraSettings
+from ..config import (
+    DEFAULT_VIDEO_MODEL, GitSettings, ImageSettings, LLMSettings, VideoSettings, video_resolution,
+)
 from ..models import (
     Account, DeletionRequest, Instruction, InstructionFile, InstructionState, LLMConfig,
     PlatformApp,
@@ -53,20 +55,20 @@ def _split_csv(value: str) -> list[str]:
     return [p.strip() for p in (value or "").split(",") if p.strip()]
 
 
-def build_sora_settings(config: ProviderConfig, *, keys: str) -> SoraSettings:
-    """Assemble a ``SoraSettings`` pool from a stored video connection + its
+def build_video_settings(config: ProviderConfig, *, keys: str) -> VideoSettings:
+    """Assemble a ``VideoSettings`` pool from a stored video connection + its
     DECRYPTED comma-separated keys. Endpoints/models are index-aligned to keys,
-    exactly as ``SoraSettings.pool()`` expects — one config may hold several."""
+    exactly as ``VideoSettings.pool()`` expects — one config may hold several."""
     c = config.config
     try:
         max_attempts = int(c.get("max_attempts") or 0)
     except (TypeError, ValueError):
         max_attempts = 0
-    return SoraSettings(
+    return VideoSettings(
         endpoints=_split_csv(c.get("endpoints_csv", "")),
         keys=_split_csv(keys),
-        models=_split_csv(c.get("models_csv", "")) or ["sora-2"],
-        api_version=c.get("api_version") or "preview",
+        models=_split_csv(c.get("models_csv", "")) or [DEFAULT_VIDEO_MODEL],
+        resolution=video_resolution(c.get("resolution")),
         max_attempts=max_attempts,
     )
 
@@ -195,9 +197,9 @@ class Store(ABC):
         disabled or not a git connection. There is no env sentinel for git."""
 
     @abstractmethod
-    def resolve_sora_settings(self, config_id: str) -> SoraSettings | None:
-        """DECRYPTED ``SoraSettings`` pool for a video connection, or ``None`` if
-        missing/disabled. The env sentinel resolves to ``settings.sora``."""
+    def resolve_video_settings(self, config_id: str) -> VideoSettings | None:
+        """DECRYPTED ``VideoSettings`` pool for a video connection, or ``None`` if
+        missing/disabled. The env sentinel resolves to ``settings.video``."""
 
     # --- user profiles (durable login records for the Admin page) ---------- #
     @abstractmethod

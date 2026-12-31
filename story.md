@@ -5,6 +5,23 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-12-31: Video is back, and the old tricks went in the bin
+
+Azure switched off Sora 2 on 2 November and there was nothing to replace it with. Now there is: MiniMax H3 Max, made by fal and offered in Azure Foundry. I deployed it on five resources and video works again.
+
+I expected to swap one API for another. Most of the work turned out to be deleting things. Sora refused any picture with a face in it, so half of our video code was a workaround for that: every clip was edited from an earlier clip, characters slowly drifted, lengths got copied by accident, and everything had to happen one after the other.
+
+The new model just accepts a picture of the character. So now every clip gets shown stills from the first one, and that's it. It also takes a sample of somebody's voice, so the person in clip 3 sounds like the person in clip 1. Clips render at the same time, and a 26-second video with three clips took 52 seconds.
+
+I tested before I designed anything. A few things I learned from watching the test clips:
+
+- It cuts exactly when you say so. "At 00:05.000 the camera cuts to" means frame-exact, so one clip can hold a whole little scene.
+- It speaks Persian and Italian, word for word.
+- Give it two spare seconds after a line and it fills them with nonsense words. One sentence in the prompt fixes that.
+- Scenes don't know about each other. My first cartoon started at night and turned into a sunny afternoon in clip 2, because only the first scene said "night".
+
+The first real run also caught a bug that a quick test would have missed: two clips asked for the stills at the same moment and one of them left with none.
+
 ## 2026-12-28: Caught up is not broken
 
 The comic account started months behind its own comic and it's been catching up at six posts a day. Soon it'll reach today, and then most turns will have nothing to do: today's episode is posted, tomorrow's isn't drawn yet.

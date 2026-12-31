@@ -1,6 +1,6 @@
 """Generated-media asset storage.
 
-Media the agent generates (Sora MP4s, images) or downloads (``save_media``) is
+Media the agent generates (video MP4s, images) or downloads (``save_media``) is
 written under the data dir's ``assets/`` folder and referenced by filename.
 
 **With Azure Blob storage configured**, every asset is ALSO uploaded to the blob
@@ -16,7 +16,7 @@ from blob storage when the local file is missing, so assets survive a second hos
 or a wiped data dir.
 
 **With blob configured, the local folder is therefore a CACHE, not the archive.**
-Every asset generated is kept forever otherwise — a Sora clip is tens of MB and a
+Every asset generated is kept forever otherwise — a video clip is tens of MB and a
 comic panel a few — and a small VM fills up and then fails at the point where it
 tries to write the next one. :func:`prune_local` deletes local files past a
 retention window, and it will only delete a file it has just confirmed is in

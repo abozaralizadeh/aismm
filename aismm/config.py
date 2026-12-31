@@ -143,28 +143,41 @@ class GitSettings:
         return name in wanted or f"{owner}/*" in wanted
 
 
+DEFAULT_VIDEO_MODEL = "Fal-MiniMax-H3-Max"
+VIDEO_RESOLUTIONS = ("480P", "768P", "1080P")
+
+
+def video_resolution(value: str | None) -> str:
+    """A resolution the model accepts; anything else is the native 768P."""
+    wanted = (value or "").strip().upper()
+    return wanted if wanted in VIDEO_RESOLUTIONS else "768P"
+
+
 @dataclass(frozen=True)
-class SoraSettings:
-    endpoints: list[str] = field(default_factory=list)
+class VideoSettings:
+    """The video pool: Azure AI Foundry resources with a Fal MiniMax H3 Max deployment."""
+
+    endpoints: list[str] = field(default_factory=list)   # https://<name>.services.ai.azure.com
     keys: list[str] = field(default_factory=list)
-    models: list[str] = field(default_factory=lambda: ["sora-2"])
-    api_version: str = "preview"
+    models: list[str] = field(default_factory=lambda: [DEFAULT_VIDEO_MODEL])   # deployment names
+    # 480P | 768P (native) | 1080P (upscaled by the provider, twice the price).
+    resolution: str = "768P"
     # How many resources one clip may try before giving up. 0 = auto
-    # (min(pool size, 3)) — enough to route around a dead endpoint without
+    # (min(pool size, 3)): enough to route around a dead endpoint without
     # burning a whole run on a pool of slow timeouts.
     max_attempts: int = 0
     # How long a resource stays marked unusable after it proves it cannot serve
-    # Sora (key rejected, model not deployed). NOT forever: the fix for both is a
-    # change on the Azure side that this process cannot observe, so the pool
+    # the model (key rejected, model not deployed). NOT forever: the fix for both is
+    # a change on the Azure side that this process cannot observe, so the pool
     # re-tries a bad member after the TTL and heals itself. 0 disables the memory
     # and every run rediscovers the dead resources from scratch.
     health_ttl_seconds: int = 900
 
     def pool(self) -> list[dict]:
-        """Return the Sora resource pool as a list of {endpoint, key, model}.
+        """Return the resource pool as a list of {endpoint, key, model}.
 
         Keys/models align to endpoints by index; a single key/model applies to
-        all endpoints (see GenBox's job-affinity round-robin rationale).
+        all endpoints (a clip's request id only exists on the resource that accepted it).
         """
         pool: list[dict] = []
         for i, endpoint in enumerate(self.endpoints):
@@ -335,7 +348,7 @@ class Settings:
     token_key: str
     llm: LLMSettings
     image: ImageSettings
-    sora: SoraSettings
+    video: VideoSettings
     dashboard: DashboardSettings
     platform_creds: dict[str, PlatformCreds]
     auth: AuthSettings = field(default_factory=AuthSettings)
@@ -351,7 +364,7 @@ class Settings:
     # A ceiling on ONE run, not a target. It exists because APScheduler runs jobs
     # with max_instances=1: a run that never returns silences its instruction
     # permanently and leaks a pool thread. Generous by default — a nine-shot video
-    # sequence is legitimately tens of minutes of Sora rendering — but never
+    # sequence is legitimately many minutes of rendering — but never
     # absent. Set RUN_TIMEOUT_SECONDS=0 to disable it entirely, knowing that a
     # single hung run then blocks that instruction until the service restarts.
     # Days a generated asset stays on local disk once blob storage has a copy.
@@ -374,8 +387,8 @@ class Settings:
     # off" convention as asset_retention_days); the on-demand CLI sweep still runs.
     metrics_refresh_days: int = 30
     run_timeout_seconds: int = 7200
-    # How long ONE Sora job may take before it is abandoned and retried elsewhere.
-    sora_job_timeout_seconds: int = 1800
+    # How long ONE clip may take before it is abandoned and retried elsewhere.
+    video_job_timeout_seconds: int = 600
     # Refuse to publish a caption that narrates the run's own failure. See
     # tools/publish_tool.meta_caption_reason.
     publish_content_guard: bool = True
@@ -493,13 +506,13 @@ def load_settings() -> Settings:
             api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2025-04-01-preview"),
             model=os.getenv("AZURE_OPENAI_MODEL_DALLE", "gpt-image-1"),
         ),
-        sora=SoraSettings(
-            endpoints=_split_csv(os.getenv("AZURE_OPENAI_ENDPOINT_SORA")),
-            keys=_split_csv(os.getenv("AZURE_OPENAI_API_KEY_SORA")),
-            models=_split_csv(os.getenv("AZURE_OPENAI_MODEL_SORA")) or ["sora-2"],
-            api_version=os.getenv("AZURE_OPENAI_API_VERSION_SORA", "preview"),
-            max_attempts=int(os.getenv("SORA_MAX_ATTEMPTS", "0") or 0),
-            health_ttl_seconds=int(os.getenv("SORA_HEALTH_TTL_SECONDS", "900") or 0),
+        video=VideoSettings(
+            endpoints=_split_csv(os.getenv("AZURE_VIDEO_ENDPOINTS")),
+            keys=_split_csv(os.getenv("AZURE_VIDEO_KEYS")),
+            models=_split_csv(os.getenv("AZURE_VIDEO_MODEL")) or [DEFAULT_VIDEO_MODEL],
+            resolution=video_resolution(os.getenv("VIDEO_RESOLUTION")),
+            max_attempts=int(os.getenv("VIDEO_MAX_ATTEMPTS", "0") or 0),
+            health_ttl_seconds=int(os.getenv("VIDEO_HEALTH_TTL_SECONDS", "900") or 0),
         ),
         dashboard=DashboardSettings(
             host=os.getenv("DASHBOARD_HOST", "127.0.0.1"),
@@ -549,8 +562,8 @@ def load_settings() -> Settings:
         asset_retention_days=int(os.getenv("ASSET_RETENTION_DAYS", "14") or 0),
         metrics_refresh_days=int(os.getenv("METRICS_REFRESH_DAYS", "30") or 0),
         run_timeout_seconds=int(os.getenv("RUN_TIMEOUT_SECONDS", "7200") or 0),
-        sora_job_timeout_seconds=int(
-            os.getenv("SORA_JOB_TIMEOUT_SECONDS", "1800") or 1800),
+        video_job_timeout_seconds=int(
+            os.getenv("VIDEO_JOB_TIMEOUT_SECONDS", "600") or 600),
         publish_content_guard=_bool(os.getenv("PUBLISH_CONTENT_GUARD"), True),
         publish_duplicate_guard_strict=_bool(
             os.getenv("PUBLISH_DUPLICATE_GUARD_STRICT"), False),

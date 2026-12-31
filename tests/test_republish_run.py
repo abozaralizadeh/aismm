@@ -2,7 +2,7 @@
 
 The usual reason a run fails is not that the content was wrong — it is that the
 *publish* was refused: a rate limit, an expired token, X out of API credits. The
-agent retry regenerates a Sora clip or an image for that, which costs minutes and
+agent retry regenerates a video clip or an image for that, which costs minutes and
 money and produces different content than the one that was already reviewed.
 
 Republish sends the exact caption, media and placement the failed run recorded

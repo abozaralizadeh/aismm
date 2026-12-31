@@ -8,7 +8,7 @@ sequence of September: 19 of 28 had no spoken line anywhere. Pinned here:
 
 * the detector counts QUOTED words or an explicit narrator, and nothing looser (the real
   false positives that ruled out "Name:" and speech verbs are kept as cases);
-* a sequence or clip with no spoken line anywhere is refused BEFORE any Sora call;
+* a sequence or clip with no spoken line anywhere is refused BEFORE any render;
 * ``wordless=True`` lets it through and says so on the run log;
 * a refusal is not a video failure (it must not trip the circuit breaker);
 * the prompt says word-less is the operator's decision and memory is not a reason.
@@ -70,11 +70,11 @@ def _sequence_tool(monkeypatch, state, calls):
         return {"asset_path": "x.mp4"}
 
     monkeypatch.setattr(sequence_tool, "perform_create_sequence", fake_perform)
-    monkeypatch.setattr(sequence_tool.sora_config, "enabled", lambda: True)
+    monkeypatch.setattr(sequence_tool.video_config, "enabled", lambda: True)
     return sequence_tool._make_create_sequence(state)
 
 
-def test_a_wordless_sequence_is_refused_before_any_sora_call(monkeypatch):
+def test_a_wordless_sequence_is_refused_before_any_render(monkeypatch):
     calls = []
     state = {"instruction": Instruction(name="I")}
     tool = _sequence_tool(monkeypatch, state, calls)
@@ -120,7 +120,7 @@ def test_generate_video_is_checked_too(monkeypatch):
         return {"asset_path": "x.mp4"}
 
     monkeypatch.setattr(video_tool, "perform_generate_video", fake_perform)
-    monkeypatch.setattr(video_tool.sora_config, "enabled", lambda: True)
+    monkeypatch.setattr(video_tool.video_config, "enabled", lambda: True)
     tool = video_tool._make_generate_video({"instruction": Instruction(name="I")})
     assert _invoke(tool, prompt="A bell rings in a meadow.")["error"] == "no_spoken_lines"
     assert seen == []

@@ -157,7 +157,7 @@ def republish_run(run_id: str, caption: str = "") -> dict:
 
     The common retry is not "think about this afresh" — it is "the post was
     fine, the publish failed". A rate limit, an expired token, X running out of
-    API credits. Re-running the agent for that regenerates a Sora clip or a
+    API credits. Re-running the agent for that regenerates a video clip or a
     gpt-image-2 render, costs minutes and money, and produces *different* content
     than the one that was reviewed.
 

@@ -13,10 +13,10 @@ Two fields on ``Instruction``:
 
 * ``video_style``: written by the OPERATOR. When set it IS the style. Every video of the
   instruction uses it verbatim and the agent's own ``style`` argument is ignored, and
-  told so. Code enforces this, not prompt advice, because what goes into Sora's prompt is
+  told so. Code enforces this, not prompt advice, because what goes into the video model's prompt is
   exactly what the operator reads on the form.
 * ``last_video_style``: written by CODE after each video. It is the style actually sent
-  to Sora, so the operator can always see what the agent chose and pin it (copy it into
+  to the model, so the operator can always see what the agent chose and pin it (copy it into
   ``video_style``) or correct it. It is never fed back to the agent: pinning is a human
   decision, and an auto-pinned first draft would freeze whatever that run happened to
   invent.
@@ -159,7 +159,7 @@ def kickoff_block(instruction) -> str:
 # night copied that as if it were an instruction. The prompt now says word-less is the
 # operator's call, and this is the backstop, because a rule that must hold on every run
 # cannot live in model-written prose: a sequence with no spoken line anywhere is refused
-# BEFORE any Sora call, unless the agent passes `wordless=True`, which is logged on the
+# BEFORE any render, unless the agent passes `wordless=True`, which is logged on the
 # run so the operator sees it was a choice.
 
 # A spoken line is QUOTED words, or an explicit narrator / voice-over. Looser signals were
@@ -171,12 +171,18 @@ _NARRATOR = re.compile(r"(?i)\b(narrator|narrates?|narration|voice-?over)\b")
 _NEGATED = re.compile(r"(?i)\b(no|without|never)\s+(spoken\s+)?(speech|dialogue|narrat\w*|"
                       r"voice-?over|voices?|words|talking|lines?)\b[^.;\n]*")
 
+# The video model's own way of writing a line: <d>[Persian] ...</d>.
+_TAGGED = re.compile(r"<d>(?!\s*(?:\[[^\]]*\])?\s*</d>)[^<]+</d>", re.I)
+
 
 def has_spoken_line(text: str) -> bool:
-    """Whether ``text`` puts words in someone's mouth: quoted words, or a narrator.
+    """Whether ``text`` puts words in someone's mouth: a tagged line, quoted words, or a
+    narrator.
 
     The guard only has to catch a video with NO speech anywhere, and it runs over every
     shot plus the style, so one real line in one place is enough to let it through."""
+    if _TAGGED.search(text or ""):
+        return True
     text = _NEGATED.sub(" ", text or "")
     return bool(_QUOTED.search(text) or _NARRATOR.search(text))
 
@@ -184,8 +190,8 @@ def has_spoken_line(text: str) -> bool:
 WORDLESS_REFUSAL = (
     "No shot has a spoken line, so this video would have no words at all. A video has "
     "spoken words (characters' lines or a narrator) unless the operator asked for less: "
-    "write the lines into each shot's scene, in quotes, and call again. Only if the "
-    "BRIEF, the OPERATOR NOTE or the Video style asks for a word-less video, call again "
+    "write the lines into each scene as <d>[Language] exact words</d> and call again. Only if "
+    "the BRIEF, the OPERATOR NOTE or the Video style asks for a word-less video, call again "
     "with wordless=True. A brief that ALLOWS some words (\"at most one phrase\", \"a few "
     "words\", \"mostly without talking\") is not asking for none: use them. What an "
     "earlier video did is not a reason. Nothing was rendered or charged.")

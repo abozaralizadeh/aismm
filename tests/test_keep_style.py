@@ -102,7 +102,7 @@ def test_create_video_sequence_uses_the_agents_new_style_when_off(store, monkeyp
         return {"asset_path": "x.mp4"}
 
     monkeypatch.setattr(sequence_tool, "perform_create_sequence", fake_perform)
-    monkeypatch.setattr(sequence_tool.sora_config, "enabled", lambda: True)
+    monkeypatch.setattr(sequence_tool.video_config, "enabled", lambda: True)
     tool = sequence_tool._make_create_sequence({"instruction": instr, "store": store})
     out = _invoke(tool, scenes=[LINE, "b"], style="a brand new look")
     assert seen["style"] == "a brand new look"
@@ -120,7 +120,7 @@ def test_generate_video_does_not_prefix_the_pinned_style_when_off(monkeypatch):
         return {"asset_path": "x.mp4"}
 
     monkeypatch.setattr(video_tool, "perform_generate_video", fake_perform)
-    monkeypatch.setattr(video_tool.sora_config, "enabled", lambda: True)
+    monkeypatch.setattr(video_tool.video_config, "enabled", lambda: True)
     tool = video_tool._make_generate_video(
         {"instruction": Instruction(name="I", video_style=PINNED, keep_style=False)})
     _invoke(tool, prompt=f"The puppy waves. {LINE}")

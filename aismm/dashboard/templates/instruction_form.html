@@ -244,7 +244,7 @@
            (video_style.style_from_form). #}
         <input type="hidden" name="video_style_shown" value="{{ vs_text }}">
         <input type="hidden" name="video_style_pinned" value="{{ '1' if vs_pinned else '0' }}">
-        <span class="hint">Sent to Sora word for word at the start of every shot, so it holds the
+        <span class="hint">Sent to the video model word for word at the start of every shot, so it holds the
           characters, the look and the sound together.
           {% if vs_pinned %}
             This is <strong>your</strong> style: every video uses it exactly. Clear the box and
@@ -569,8 +569,8 @@
               </option>
             {% endfor %}
           </select>
-          <span class="hint">Which Sora (video) connection to use. Deployment default falls back to
-            the <code>.env</code> Sora pool.</span>
+          <span class="hint">Which video connection to use. Deployment default falls back to
+            the <code>.env</code> video pool.</span>
         </label>
 
         <label>Git connection

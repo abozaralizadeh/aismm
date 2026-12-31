@@ -8,11 +8,11 @@
 An **autonomous, agent-driven framework** for publishing content to **Instagram, X (Twitter),
 YouTube, and TikTok**. You connect accounts and write *instructions* (a brief + schedule + publish
 mode); an [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/) agent then researches
-a topic, generates media (Sora 2 video / images), writes the caption, and publishes — on schedule,
+a topic, generates media (video with sound / images), writes the caption, and publishes — on schedule,
 with a code-enforced safety guardrail you control per instruction.
 
 Built to mirror the proven patterns in the sibling **SandBox** projects (ComicBook's Agents-SDK
-handoff/`@function_tool` design, GenBox's Sora 2 client), and designed to be **extended** — add a
+handoff/`@function_tool` design, GenBox's video client), and designed to be **extended** — add a
 new platform or a new tool with a single file.
 
 ---
@@ -22,7 +22,7 @@ new platform or a new tool with a single file.
 - [How it works](#how-it-works)
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
-- [Configuration](#configuration) · [Azure vs APIM](#azure-openai-or-apim) · [Sora / images](#media-generation-sora-2--images) · [env reference](#environment-variable-reference)
+- [Configuration](#configuration) · [Azure vs APIM](#azure-openai-or-apim) · [Video / images](#media-generation-video--images) · [env reference](#environment-variable-reference)
 - [Workspaces (several people, one deployment)](#workspaces)
 - [Platform apps (credentials in the UI)](#platform-apps-credentials-in-the-dashboard)
 - [Connecting accounts](#connecting-accounts) · [Instagram](#instagram) · [X / Twitter](#x-twitter) · [YouTube](#youtube) · [TikTok](#tiktok)
@@ -51,7 +51,7 @@ with **full autonomy**:
 
 1. reads the brief + the platform's rules (`get_context`),
 2. researches something real and current (`web_search`),
-3. generates a **Sora 2 video** or an **image** if the platform/brief calls for it,
+3. generates a **video** or an **image** if the platform/brief calls for it,
 4. writes a platform-appropriate caption,
 5. calls **`publish`** exactly once.
 
@@ -74,7 +74,7 @@ Instruction (dashboard-authored)  ──schedule──▶  APScheduler daemon
    • publish_mode (dry_run|live|approval)       for each account: single-flight lock
    • media_pref (auto|video|image|text)          └▶ Manager Agent (OpenAI Agents SDK)
                                                        tools: get_context, web_search,
-Account (OAuth, tokens encrypted)                             generate_video (Sora 2),
+Account (OAuth, tokens encrypted)                             generate_video (H3 Max),
    • instagram / twitter / youtube / tiktok                   generate_image, publish
                                                        Runner.run(high max_turns) + recovery
                                                     └▶ publish() gates on publish_mode:
@@ -84,7 +84,7 @@ Account (OAuth, tokens encrypted)                             generate_video (So
 ```
 
 - **LLM**: Azure OpenAI **or** an APIM load balancer (one env toggle). Model shared across the agent.
-- **Media**: Sora 2 video (direct REST, job-affinity resource pool) + gpt-image-1 images.
+- **Media**: Fal MiniMax H3 Max video on Azure Foundry (direct REST, load-balanced pool) + gpt-image images.
 - **Storage**: local SQLite + Fernet-encrypted tokens, behind a `Store` interface (an Azure
   Table/Blob adapter can be dropped in — see `aismm/store/azure_store.py`).
 
@@ -108,7 +108,7 @@ Smoke-test the plumbing without connecting any social account:
 
 ```bash
 python scripts/smoke_llm.py    # verifies the Azure/APIM LLM wiring
-python scripts/smoke_sora.py   # generates one Sora clip (skips if Sora isn't configured)
+python scripts/smoke_video.py  # makes one clip (skips if video isn't configured)
 pytest -q                       # unit tests (publish gating, store, scheduler, platforms)
 ```
 
@@ -176,103 +176,65 @@ client's** key — which on Azure/APIM isn't a platform key, so every run logs
 `Tracing client error 401: Incorrect API key provided`. In that case tracing is **disabled** instead.
 Those 401s are noise, not a failed run, but they should no longer appear.
 
-### Media generation (Sora 2 + images)
+### Media generation (video + images)
 
 ```ini
-# Sora 2 video (comma-separated pools spread load; each job stays pinned to its resource —
-# point these DIRECTLY at each resource, never at a round-robin gateway).
-AZURE_OPENAI_ENDPOINT_SORA=https://<sora-a>.openai.azure.com,https://<sora-b>.openai.azure.com
-AZURE_OPENAI_API_KEY_SORA=<key-for-a>,<key-for-b>
-AZURE_OPENAI_MODEL_SORA=sora-2
-AZURE_OPENAI_API_VERSION_SORA=preview
-SORA_MAX_ATTEMPTS=0             # resources one clip may try; 0 = auto (pool size, max 3)
+# Fal MiniMax H3 Max on Azure Foundry. Comma-separated pools spread the load.
+AZURE_VIDEO_ENDPOINTS=https://<resource-a>.services.ai.azure.com,https://<resource-b>.services.ai.azure.com
+AZURE_VIDEO_KEYS=<key-for-a>,<key-for-b>
+AZURE_VIDEO_MODEL=Fal-MiniMax-H3-Max   # the deployment name
+VIDEO_RESOLUTION=768P                  # 480P, 768P or 1080P (upscaled)
+VIDEO_MAX_ATTEMPTS=0                   # resources one clip may try; 0 = auto (pool size, max 3)
 
-# Images (gpt-image-1) — a separate Azure resource, optional
+# Images (gpt-image) on a separate Azure resource, optional
 AZURE_OPENAI_API_KEY_DALLE=...
 AZURE_OPENAI_ENDPOINT_DALLE=https://<image-resource>.openai.azure.com
 AZURE_OPENAI_MODEL_DALLE=gpt-image-1
 ```
 
-Either can be left blank — the corresponding tool then disables itself and the agent works without it.
+Either can be left blank. That tool then switches itself off and the agent works without it.
 
-### Videos longer than 12 seconds
+**Setting up video.** Deploy `Fal-MiniMax-H3-Max` in one or more Azure AI Foundry resources, then let
+the script find them and write the settings on your server. It reads the keys with your own Azure
+login and never prints them:
 
-Sora 2 renders 4, 8 or 12 second clips, so **the agent decides the length and the system builds it
-from several clips**:
+```bash
+scripts/set_video_pool.sh --list          # what it finds, changes nothing
+```
+
+```bash
+scripts/set_video_pool.sh user@your-vm    # write the server's .env, check the pool, restart
+```
+
+`python scripts/smoke_video.py --check` asks every resource whether it can serve the model. It makes
+no video and costs nothing.
+
+Good to know before you use it: the model is a public preview, and fal runs it outside Microsoft's own
+facilities. Your prompts and reference pictures go to fal, and Microsoft's data protection terms don't
+cover that part. fal's own list price is $0.08 per second of video at 768P, so about $2.40 for 30
+seconds. Check the price in Azure for your subscription.
+
+### Longer videos
+
+One clip is 2 to 15 seconds, with sound and speech. The agent plans the length and the app makes the
+clips and merges them:
 
 | Tool | What it does |
 |---|---|
-| `plan_video(target_seconds)` | turns "a one-minute reel" into a segment plan — `60s → 5 × 12s` — and reports the total actually achievable |
-| `create_video_sequence(scenes, style, …)` | renders one shot per scene *with continuity*, then merges them into one MP4 |
+| `generate_video` | One clip of up to 15 seconds, which can hold several shots |
+| `plan_video(target_seconds)` | Splits a length into the fewest clips: 40 seconds is 14 + 13 + 13 |
+| `plan_shot_timing(dialogue)` | How long each clip must be so nobody is cut off mid-sentence |
+| `create_video_sequence(scenes, style, ...)` | Makes all the clips and merges them, up to 12 clips |
 
-`30s` is not reachable with 4/8/12 clips, so the plan says so rather than quietly returning 32s.
-Merging uses **imageio-ffmpeg**'s bundled binary — `pip install`, no system ffmpeg (same as GenBox).
+Merging uses the ffmpeg that comes with **imageio-ffmpeg**, so there's nothing to install.
+[Directing a video sequence](#directing-a-video-sequence) explains how the clips stay one film.
 
-#### Keeping the shots looking like one video
-
-This is where GenBox drifts even when a reference is passed. Three causes, each addressed:
-
-1. **The style text now goes into *every* shot's prompt**, verbatim. GenBox put its "bible" only in
-   the first clip of a speaker and trusted the reference to carry the look afterwards. Repetition is
-   the cheapest and most reliable lever Sora gives you — so `style` is a first-class argument and the
-   agent is told to keep it identical across the run.
-2. **The reference frame is now *described* as a continuation.** Sora treats `input_reference` as a
-   loose starting point, so a prompt that just describes the next action invites a new scene. Shot 2
-   receives:
-
-   ```
-   STYLE (keep identical in every shot): A calm 40-year-old presenter in a navy suit on a harbour wall at dawn, overcast light, 35mm lens…
-   CONTINUITY: the supplied reference image is the FINAL FRAME of the previous shot. Begin this shot
-   from that exact framing, lighting, subject and wardrobe, then perform the action below. Do not
-   restyle, recolour, relight or reframe the scene, and do not cut to a new location.
-   SHOT 2 of 5: she lifts the kite into the wind
-   ```
-3. **The whole sequence is pinned to one Sora resource.** A remix only exists on the resource that
-   made its base clip, so GenBox's per-clip failover silently destroyed the option. Here only shot 1
-   picks a resource; every later shot stays on it.
-
-`continuity="auto"` (default) chains frames and **falls back to remixing the previous shot** if the
-reference is refused — Azure rejects `input_reference` containing human faces, which is exactly when
-GenBox loses continuity. `continuity="remix"` derives each shot from the one before it (strongest
-when people are on camera); `"frame"` chains only; `"none"` makes independent clips.
-
-> **Remix chains from the previous shot, not from shot 1.** Anchoring every remix to shot 1 was the
-> original design, and it published a reel whose opening moment played three times over: each later
-> shot applied its own prompt to the same untouched starting point, so the action never advanced.
-> Because a refused reference is the *normal* case as soon as people are on camera, that path ran
-> for nearly every shot. Chained drift is the lesser evil — repetition is not a video.
-
-> **A remix cannot change the clip's length.** The remix API takes only a prompt and inherits the
-> source's duration, so a shot asking for 8s that falls back to remixing a 4s clip renders 4s — a
-> 4/4/4/8 plan came out as 16s, not 20s. Every clip is therefore measured after rendering:
-> `shots[].seconds` is the real length, `requested_seconds` appears only when it differs, and the
-> result carries a `warning` telling the agent to describe the real duration. Use `continuity="none"`
-> when the exact length matters more than the visual match.
-
-> **Sora 2 has no seed.** None of this makes shots identical — it makes them plausibly the same
-> scene. That ceiling is the model's. Keep `style` rich, and make each scene the *next step* in the
-> action rather than a restatement of the last.
-
-A shot that fails does not lose the ones already rendered: the video is merged from what succeeded
-and the result carries a `warning` naming the shortfall.
-
-**Load balancing across several Sora resources** (same scheme as SandBox/GenBox). List the endpoints
-and keys comma-separated and **aligned by index** — the *n*-th key belongs to the *n*-th endpoint. A
-single key or model is reused for every endpoint; that's only correct when the resources genuinely
-share it, so list one key per endpoint when they differ.
-
-Clips are balanced **at the job level**: [`sora_config.next_resource()`](aismm/tools/sora_config.py)
-round-robins a resource, and the whole create → poll → download lifecycle runs against that one.
-A Sora job id only exists on the resource that created it, so this affinity is mandatory — putting a
-round-robin gateway in front of the pool would send each call to a backend that never heard of the
-job. If an attempt fails, `create_clip_with_failover` retries on a **different** resource (excluding
-ones that already failed this clip), so a single endpoint that is out of credits, throttled, or
-missing the deployment can't sink the post. The Azure response body is kept in the log line, which is
-where the actual reason (`InsufficientQuota`, content filter, …) appears. With one resource
-configured, the same code simply retries in place.
-
-> **Note:** Sora 2's Videos API is announced for shutdown ~**Sep 24 2026**. The video tool sits behind
-> the [tool registry](#add-a-tool) so a successor model can replace it in one file.
+**Several resources.** Endpoints and keys are lined up by position: the *n*-th key belongs to the
+*n*-th endpoint. Each deployment takes two requests a minute, so more resources means more clips at
+the same time. A resource that is full is left alone until it says it's free again. One with a
+rejected key or no deployment is skipped for 15 minutes and then tried again
+(`VIDEO_HEALTH_TTL_SECONDS`). When everything fails, the error names every resource and what it
+answered.
 
 ### Environment variable reference
 
@@ -285,8 +247,9 @@ configured, the same code simply retries in place.
 | `LLM_SUPPORTS_TEMPERATURE` | Whether the model accepts `temperature`. Unset = work it out from the name; reasoning models (o1/o3/o4, gpt-5.x) reject it. |
 | `AZURE_OPENAI_API_KEY` / `_ENDPOINT` / `_API_VERSION` | Azure-direct LLM. |
 | `APIM_BASE_URL` / `APIM_SUBSCRIPTION_KEY` / `APIM_KEY_HEADER` / `APIM_API_VERSION` | APIM LLM. |
-| `AZURE_OPENAI_ENDPOINT_SORA` / `_API_KEY_SORA` / `_MODEL_SORA` / `_API_VERSION_SORA` | Sora 2 pool (comma-separated, index-aligned). |
-| `SORA_MAX_ATTEMPTS` | Resources one clip may try before failing; `0` = auto (pool size, capped at 3). |
+| `AZURE_VIDEO_ENDPOINTS` / `AZURE_VIDEO_KEYS` / `AZURE_VIDEO_MODEL` | Video pool (comma-separated, index-aligned). |
+| `VIDEO_RESOLUTION` | `480P`, `768P` (default) or `1080P`. |
+| `VIDEO_MAX_ATTEMPTS` | Resources one clip may try before failing; `0` = auto (pool size, capped at 3). |
 | `AZURE_OPENAI_API_KEY_DALLE` / `_ENDPOINT_DALLE` / `_MODEL_DALLE` | Image generation. |
 | `AISMM_TOKEN_KEY` | Fernet key for encrypting OAuth tokens (auto-generated to `tokens.key` if unset). |
 | `AISMM_DATA_DIR` | Where the SQLite DB + generated assets live (default `./data`). |
@@ -690,69 +653,53 @@ and never shown back in the dashboard.
 | | Default | Env | What it protects |
 |---|---|---|---|
 | One run | 2 hours | `RUN_TIMEOUT_SECONDS` | APScheduler runs jobs with `max_instances=1`, so a run that never returns silences its instruction **permanently** and leaks a pool thread |
-| One Sora clip | 30 minutes | `SORA_JOB_TIMEOUT_SECONDS` | A resource that stopped answering; the clip is retried on a different one |
+| One video clip | 10 minutes | `VIDEO_JOB_TIMEOUT_SECONDS` | A resource that stopped answering; the clip is retried on a different one |
 
 `RUN_TIMEOUT_SECONDS=0` removes the run ceiling entirely. Only do that if you understand the
 consequence: one hung run then blocks that instruction until the service is restarted, with nothing
 in the log to say why it stopped posting.
 
-A long video sequence is legitimately slow — nine Sora clips plus merging is tens of minutes — which
-is why the default is two hours rather than one.
+Clips render at the same time, so a one-minute video takes a minute or two. The two-hour limit is for
+the whole run: research, pictures, video and publishing.
 
 ### Directing a video sequence
 
-A reel is several Sora clips merged, and `create_video_sequence` is directed **per shot** rather
-than by one setting for the whole video. One setting applied to every shot is what makes a sequence
-feel like a single long take with repeats in it.
+`create_video_sequence` gets one scene per **clip**. The app keeps the film together, the agent directs.
 
-| Per-shot control | What it decides |
+**Cut inside a clip.** The model follows cut times exactly, so one 15-second clip can hold three shots:
+
+```
+Wide shot of a chick by a stream, morning light. The chick with a bright, childlike voice (S1)
+says: <d>[English] Is anybody there?</d> [Shot 2] At 00:05.000, the camera cuts to a frog on a
+stone. The frog with a deep, slow voice (S2) says: <d>[English] Only me.</d>
+```
+
+Characters can't change inside a clip, so a few long clips beat many short ones.
+
+**How the cast stays the same**
+
+- Every clip after the first is shown stills of clip 1. This is automatic.
+- `cast_asset_paths` adds up to 4 pictures of the characters to **every** clip: a character sheet from
+  `generate_image`, or photos. Pictures of people work. This is the strongest option.
+- `style` describes the look and the characters, and is sent with every clip word for word.
+- A speaker with an ID like `(S1)` keeps their voice: the app gives later clips a sample of it.
+
+**The controls per clip**
+
+| Control | What it decides |
 |---|---|
-| `scene_seconds` | How long that shot runs (4, 8 or 12) |
-| `scene_continuity` | `""` continue · `"cut"` a new angle/moment · `"remix"` derive from the last shot |
-| `reference_asset_paths` | Which image anchors that shot — one per scene, `""` for none |
+| `scene_seconds` | The clip's length, any whole number from 2 to 15 |
+| `scene_continuity` | Empty for a new shot, `"continue"` to start on the last frame of the clip before |
+| `reference_asset_paths` | One picture for this clip, such as a comic panel |
+| `reference_use` | `"look"` stages a new scene from that picture, `"opening"` starts the clip on it |
 
-**Cuts.** `"cut"` tells the model *same film, new shot*: identical style, world, characters and
-wardrobe, but explicitly **not** a continuation of the previous framing or action. Use it whenever
-the story moves to another place, subject or time. Forcing continuity across a jump is what produces
-gaps and repeated action — a trailer is mostly cuts.
+**When something goes wrong.** If the model refuses a picture, the agent gets the reason and picks
+another one. If a clip fails, the rest is still merged and the result says which one is missing. In
+both cases the finished clips are kept, so only the missing one is paid for again.
 
-**Length.** Clips default to **12 seconds**. Fewer, longer shots read as film; a string of 4-second
-clips reads as a slideshow and gives the model no room to move. Drop to 4 or 8 for a beat that
-genuinely wants to be short — an impact, a reaction — via `scene_seconds`.
-
-**One image per shot.** Each shot can be anchored to its own picture, sent to Sora as the look and
-subject for that shot. A supplied image wins over the chained frame at that index: naming a panel
-for a shot is a more specific instruction than "continue from the last shot". A refused image is
-retried *without* it rather than substituting a remix of the previous shot, which would quietly
-answer a different request.
-
-**Paint the opening frame of every cut.** The strongest way to fill
-`reference_asset_paths` is not to hunt for a suitable existing picture — it is to generate one:
-
-1. **Build a character sheet once.** An attached reference file, or real pictures of the character,
-   or `generate_image` from a full description. Its `asset_path` goes into the instruction's memory
-   so later runs reuse the same character instead of drifting weekly.
-2. **Decide the shot list and where the cuts fall.**
-3. **For shot 1 and every `"cut"` shot**, call `generate_image` with the character sheet in *its*
-   `reference_asset_paths`, describing that exact moment, and pass the result as that shot's video
-   reference. Image generation accepts up to 16 references and none of the video model's
-   restrictions, so this is where you actually control who is on screen.
-4. **Shots that continue need nothing** — leave their entry `""` and they chain from the previous
-   shot's final frame.
-
-**Character consistency is `style`'s job, not the image's.** Sora rejects reference images
-containing human faces, so identity cannot depend on them. `style` is repeated verbatim in every
-shot's prompt and survives a refusal — describe the characters there (name, age, hair, eyes, build,
-wardrobe, distinguishing marks) and repeat it unchanged. A character nobody described is a character
-the model invents: a single seed image whose face was not visible produced a video with an entirely
-different person in it.
-
-The result reports `reference_images_used` against `reference_images_given`, and `reference_notes`
-names the shots whose image was refused — precisely the shots now relying on `style`.
-
-*Not a workaround:* compositing panels into one collage and passing that to every shot. Sora treats
-`input_reference` as a **starting frame**, so a collage yields a video of a collage; and merging
-several panels makes a visible face, and therefore a refusal, more likely rather than less.
+**Two habits worth copying into a brief.** Say the time of day and the light in every scene, or a night
+story can turn into daylight in clip 2. And say what you want to hear: the app never adds or removes
+music on its own.
 
 ### The video style (what every shot looks and sounds like)
 
@@ -834,7 +781,7 @@ playwright install --with-deps chromium  # the browser binary (setup_service.sh 
 ```
 
 Without the browser binary the two tools disable themselves and the agent works without them, the
-same way the Sora tool does when unconfigured.
+same way the video tool does when unconfigured.
 
 > **Two safety notes.** The agent chooses the URL, so private, loopback and link-local addresses are
 > refused — on a cloud VM `169.254.169.254` would otherwise hand instance-metadata credentials to
@@ -944,7 +891,7 @@ Two caveats worth understanding, because they may change what *you* need:
    substantive, not a cursory approval. AISMM's `approval` publish mode is a plausible basis for
    that; `live` mode is not, since nobody sees the post before it goes out.
 2. The machine-readable marking duty (watermarks, C2PA provenance) falls on the **provider** of the
-   generative model — Azure OpenAI for Sora/gpt-image — not on you as the deployer. AISMM does not
+   generative model — fal for video, Azure OpenAI for gpt-image — not on you as the deployer. AISMM does not
    strip that metadata.
 
 This is engineering, not legal advice. Whether these rules bind your posts depends on where you and
@@ -1050,7 +997,7 @@ data dir, doesn't break publishing.
 
 ### The local disk is a cache, not the archive
 
-Media is not small — one Sora clip is tens of megabytes and a run can produce nine of them. Kept
+Media is not small — one video is several megabytes and a run can produce several. Kept
 forever, they fill the disk, and a full disk stops **everything**: the next run cannot write its
 media, gunicorn cannot write its logs, SQLite cannot commit.
 
@@ -1150,7 +1097,7 @@ all reference the same converted file — and with blob storage on, the converte
 uploaded and fetched. Platforms that declare no image constraints (X) get their asset untouched, and
 a file Pillow can't read is passed through unchanged so the platform's own error surfaces.
 
-Video is **not** re-encoded — that needs ffmpeg, which is not a dependency. Sora outputs MP4, which
+Video is **not** re-encoded — that needs ffmpeg, which is not a dependency. The video model outputs MP4, which
 every target accepts; a WebM saved from a web page will be rejected by the platform.
 
 ### What the agent can do on Instagram
@@ -1186,7 +1133,7 @@ words have to be in the image; the agent is told this.
 
 Two of these earn their keep in ways worth calling out. **`instagram_publishing_limit`** is checked
 *before* generating media: Instagram caps API posts per rolling 24 hours (a carousel counts as one),
-and a container you can't publish is a wasted Sora clip — if the quota is gone, the agent finishes
+and a container you can't publish is a wasted video — if the quota is gone, the agent finishes
 with `report_failure` rather than posting. **`instagram_insights`** uses a deliberately small default
 metric set (`reach,likes,comments,saved,shares`): Meta retired `impressions`, `profile_views`,
 `website_clicks` and non-Reels `video_views` in v21, so asking for them fails the whole call. Pass
@@ -1410,8 +1357,8 @@ takes `image_url`/`video_url`, `media_type`, `caption`, `is_carousel_item`, `upl
 advertise "add music" either post a draft you finish in the app, or embed the audio in the file.
 
 So the only audio that reaches a post is audio **already in the video file** — which is what
-`generate_video` and `create_video_sequence` produce (Sora clips carry their own soundtrack, and
-[merging](#video-longer-than-one-clip) preserves it). Adding a licensed track from Instagram's
+`generate_video` and `create_video_sequence` produce (clips carry their own soundtrack, and
+[merging](#longer-videos) preserves it). Adding a licensed track from Instagram's
 library still has to be done by hand in the app afterwards.
 
 ### Media never carries over between runs
@@ -1697,7 +1644,7 @@ Every registered tool is available by default. The instruction form has a **Tool
 use** picker — a checkbox dropdown with a filter, grouped by capability (Essentials, Continuity,
 Research, Media, Instagram) — for narrowing that:
 
-- it keeps an instruction on task (a text-only account has no business calling Sora), and
+- it keeps an instruction on task (a text-only account has no business making videos), and
 - it cuts the number of choices a smaller model has to weigh, which matters on the mini models.
 
 `publish`, `skip_run` and `report_failure` are always on whatever you tick, since [a run has to be able to
@@ -1741,7 +1688,7 @@ agent retry.
 **Re-run the agent** — the *content* was the problem. Every run records the exact kickoff it was
 given, so when one fails for a reason the prompt itself caused — a stale memory position, a brief
 pointing at the wrong page — the prompt comes pre-filled and is editable. This regenerates the
-media (a new Sora clip or image), costing time and API spend.
+media (a new video or image), costing time and API spend.
 
 It starts a **new** run against the same instruction and account; the failed one is left exactly as
 it is, since that is the evidence. The edited text is sent **verbatim** — memory and the operator
@@ -1838,7 +1785,7 @@ every entrypoint. At `INFO` a run narrates itself end to end:
 ```
 RUN START a1b2c3d4 | instruction='Daily news' account=genaicomicbook (instagram) mode=live media_pref=auto
 Agent ready: 9 tool(s) [get_context, read_memory, …], memory=412 chars, note=yes
-Sora clip failed (attempt 1/3 on pocs-openai-gioak…): HTTP 401 … InsufficientQuota
+Video clip failed (attempt 1/3 on <resource-a>…): HTTP 401 … InsufficientQuota
 Padded image 1024x1536 -> 1242x1536 to reach an allowed aspect ratio
 Publish requested: mode=live platform=instagram kind=image caption=137 chars asset=…jpg
 Instagram media: 3f1df1be.jpg kind=image bytes=11,526 format=JPEG mode=RGB size=1242x1536 ratio=0.809
@@ -1868,7 +1815,7 @@ profile from the Run and Debug panel:
 | AISMM: Dashboard (frontend) | Dashboard only, no scheduler |
 | AISMM: Scheduler (backend) | Headless scheduler only |
 | AISMM: Post one instruction | Prompts for an instruction id/name and runs it once |
-| AISMM: Smoke test LLM / Sora | The `scripts/smoke_*.py` checks |
+| AISMM: Smoke test LLM / video | The `scripts/smoke_*.py` checks |
 | AISMM: Attach (debugpy :5678) | Attaches to an already-running process |
 
 Breakpoints work inside the agent and the SDK (`justMyCode: false`), and the Flask reloader is off so
@@ -1993,7 +1940,7 @@ Import it in `aismm/tools/__init__.py` so the registration runs. See
 
 ```
 aismm/
-├── config.py            # env → typed Settings (LLM toggle, Sora pool, paths, platform creds)
+├── config.py            # env → typed Settings (LLM toggle, video pool, paths, platform creds)
 ├── llm.py               # Azure-direct OR APIM client + OpenAIResponsesModel
 ├── crypto.py            # Fernet token encryption
 ├── models.py            # SQLModel: Account, Instruction, Run, StagedPost + enums
@@ -2002,7 +1949,7 @@ aismm/
 ├── scheduler.py         # APScheduler daemon (cron/interval parsing)
 ├── cli.py               # `aismm run|dashboard|scheduler|auth|list|post`
 ├── agent/               # manager_agent.py (Runner.run + recovery) + prompts.py
-├── tools/               # registry + web_search, sora_client, video/image/publish/context tools
+├── tools/               # registry + web_search, video_client, clip_prompt, video/image/publish/context tools
 ├── platforms/           # base + registry + instagram / twitter / youtube / tiktok
 ├── store/               # base + local_store (SQLite) + azure_store (adapter stub)
 ├── auth/                # generic OAuth2 (+ PKCE) helper
@@ -2122,5 +2069,5 @@ Implementation: [`aismm/dashboard/sso.py`](aismm/dashboard/sso.py), tests in
 - X / Twitter — [Create Post](https://docs.x.com/x-api/posts/create-post)
 - YouTube — [Resumable uploads](https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol) · [Upload a video](https://developers.google.com/youtube/v3/guides/uploading_a_video)
 - TikTok — [Developers](https://developers.tiktok.com/) (Content Posting API)
-- Sora 2 video — [OpenAI](https://developers.openai.com/api/docs/guides/video-generation) · [Azure](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/video-generation)
+- MiniMax H3 Max video: [fal](https://fal.ai/models)
 - OpenAI Agents SDK + Azure/APIM — [Microsoft Community Hub](https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/use-azure-openai-and-apim-with-the-openai-agents-sdk/4392537)

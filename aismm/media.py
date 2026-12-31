@@ -258,22 +258,58 @@ def image_needs_conversion(asset_path: str, caps) -> bool:
     return ext not in formats
 
 
-def fit_reference(data: bytes, size: str) -> bytes:
-    """Letterbox an arbitrary image to exactly ``size``, as PNG.
+def reference_jpeg(data: bytes, max_edge: int = 1536) -> bytes:
+    """A picture as the video model takes it: JPEG, a sane size, not too narrow.
 
-    Sora rejects an ``input_reference`` whose dimensions do not match the
-    requested clip size, so an image saved from a page or a post — any shape,
-    any format — has to be fitted first. Padded, never cropped or stretched:
-    the point of a reference is what it looks like, and a squashed character
-    sheet is a worse reference than a letterboxed one.
+    The model reads pictures from 256 to 5760 px a side with a ratio between 2:5 and 5:2.
+    They travel inside the request, so they are kept small; anything narrower is padded
+    (never cropped or stretched: a reference is worth what it looks like).
     """
     from PIL import Image, ImageOps
 
-    width, height = (int(part) for part in size.lower().split("x"))
     image = _flatten(_load(data))
-    scaled = ImageOps.contain(image, (width, height), Image.Resampling.LANCZOS)
-    canvas = Image.new("RGB", (width, height), (0, 0, 0))
-    canvas.paste(scaled, ((width - scaled.width) // 2, (height - scaled.height) // 2))
+    if max(image.size) > max_edge:
+        image = ImageOps.contain(image, (max_edge, max_edge), Image.Resampling.LANCZOS)
+    if min(image.size) < 256:
+        scale = 256 / min(image.size)
+        image = image.resize((round(image.width * scale), round(image.height * scale)),
+                             Image.Resampling.LANCZOS)
+        if max(image.size) > max_edge:
+            image = ImageOps.contain(image, (max_edge, max_edge), Image.Resampling.LANCZOS)
+    width, height = image.size
+    canvas = (max(width, round(height * 0.41)), max(height, round(width * 0.41)))
+    if canvas != image.size:
+        padded = Image.new("RGB", canvas, (0, 0, 0))
+        padded.paste(image, ((canvas[0] - width) // 2, (canvas[1] - height) // 2))
+        image = padded
     buffer = io.BytesIO()
-    canvas.save(buffer, format="PNG")
+    image.save(buffer, format="JPEG", quality=92, subsampling=0)
+    return buffer.getvalue()
+
+
+# How far a picture's shape may be from the clip's before it cannot open the clip. A
+# 1024x1536 drawing in a 9:16 clip is inside (about 8% cut off each side); a landscape
+# panel or a character sheet is far outside.
+_OPENING_TOLERANCE = 0.2
+
+
+def opening_frame(data: bytes, aspect_ratio: str) -> bytes | None:
+    """``data`` cropped to exactly the clip's shape, or ``None`` when it is too different.
+
+    The clip STARTS on this picture, so letterboxing it would put black bars in the video.
+    """
+    from PIL import Image, ImageOps
+
+    across, down = (int(part) for part in aspect_ratio.split(":"))
+    wanted = across / down
+    image = _flatten(_load(data))
+    if abs(image.width / image.height / wanted - 1) > _OPENING_TOLERANCE:
+        return None
+    if image.width / image.height > wanted:
+        size = (round(image.height * wanted), image.height)
+    else:
+        size = (image.width, round(image.width / wanted))
+    image = ImageOps.fit(image, size, Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=95, subsampling=0)
     return buffer.getvalue()

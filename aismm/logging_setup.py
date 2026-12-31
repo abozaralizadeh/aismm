@@ -2,7 +2,7 @@
 
 Without this, nothing AISMM logs below WARNING is ever seen: Python's root logger
 defaults to WARNING, so the ``logger.info(...)`` calls throughout the codebase
-(run start, model wiring, Sora failover, memory writes, publish decisions) are
+(run start, model wiring, video failover, memory writes, publish decisions) are
 silently discarded. Under gunicorn that reads as "the service barely logs".
 
 ``LOG_LEVEL`` controls our own loggers (default ``INFO``). Third-party libraries

@@ -401,7 +401,7 @@ tr:hover .platform-icon { opacity: 1; }
 .repeat-kind .repeat-head, .repeat-kind .repeat-row {
   grid-template-columns: minmax(0, .7fr) minmax(0, 1.7fr) 2.1rem;
 }
-/* Three values per row (a Sora resource: endpoint, model, key). The endpoint is
+/* Three values per row (a video resource: endpoint, model, key). The endpoint is
    a URL and the model a short name, so the tracks are not equal. */
 .repeat-3 .repeat-head, .repeat-3 .repeat-row {
   grid-template-columns: minmax(0, 1.4fr) minmax(0, .8fr) minmax(0, 1fr) 2.1rem;

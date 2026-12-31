@@ -385,18 +385,14 @@ def _make_generate_image(state: dict):
                 earlier ``generate_image``) to guide the result — use this to keep
                 a character, product or style consistent across posts.
 
-                Unlike video generation, this accepts references containing
-                PEOPLE, so it is how you keep a character or product consistent
-                across still posts — reuse the same asset_path, and record it in
-                memory so the next run reuses it rather than inventing a new one.
+                References may show PEOPLE. To keep a character or product the
+                same across posts, reuse the same asset_path and record it in
+                memory, so the next run reuses it rather than inventing a new one.
 
-                Painting a video's opening frames here works only for a
-                stylised NON-HUMAN cast — cartoon animals, toys, shapes. Sora
-                rejects a reference image with a human face whoever made it, so
-                for people the money is wasted and video consistency comes from
-                the sequence's own `style` block plus continuity="remix". Note a
-                shot given its own picture is not remix-chained, so either every
-                shot gets one (all derived from the SAME sheet) or none do.
+                For a VIDEO with recurring characters, make one character sheet
+                here (everybody, full body, clear faces, plain background) and pass
+                it to ``create_video_sequence`` as ``cast_asset_paths``. A picture
+                that should OPEN a clip must be made in the clip's shape.
 
         SENSITIVE SUBJECTS (health, mental health, disorders, grief, abuse): the
         image service refuses a picture of a child or teenager who is unwell,

@@ -89,10 +89,10 @@
       "presentation": { "group": "4-smoke", "order": 1 }
     },
     {
-      "name": "AISMM: Smoke test Sora",
+      "name": "AISMM: Smoke test video",
       "type": "debugpy",
       "request": "launch",
-      "program": "${workspaceFolder}/scripts/smoke_sora.py",
+      "program": "${workspaceFolder}/scripts/smoke_video.py",
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "justMyCode": false,

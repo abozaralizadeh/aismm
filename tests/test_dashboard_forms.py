@@ -5,7 +5,7 @@ Five reported problems, each pinned here:
      an X community card — settings that can never take effect;
   2. "Enabled" and "Next run" were flat text, and no column could be sorted;
   3. X communities were one textarea holding ``ID = Name`` per line, and the
-     Sora pool three comma-separated boxes that had to line up BY POSITION;
+     video pool three comma-separated boxes that had to line up BY POSITION;
   4. "Update sharing" flashed success while submitting nothing at all;
   5. a timestamp answered *when* but never *how soon*.
 
@@ -463,10 +463,10 @@ def test_the_free_text_targets_field_is_still_accepted(dash, store):
     assert saved.engagement_targets == "#AI, r/rust"
 
 
-def test_the_sora_pool_is_one_row_per_resource(dash, store):
+def test_the_video_pool_is_one_row_per_resource(dash, store):
     cfg = ProviderConfig(kind="video", name="Pool", created_by=LOCAL_USER)
     cfg.set_config({"endpoints_csv": "https://a.openai.azure.com, https://b.openai.azure.com",
-                    "models_csv": "sora-2, sora-2"})
+                    "models_csv": "Fal-MiniMax-H3-Max, Fal-MiniMax-H3-Max"})
     store.upsert_provider_config(cfg, secrets={"keys_csv": "k1, k2"})
     page = dash().test_client().get("/settings").get_data(as_text=True)
     # Two saved resources plus a blank row to type the next into, and one more
@@ -482,14 +482,14 @@ def test_saving_the_pool_rebuilds_the_aligned_csvs(dash, store):
     client.post("/settings/provider/video", data={
         "name": "Pool", "enabled": "on", "api_version": "preview", "max_attempts": "0",
         "pool_endpoint": ["https://a.openai.azure.com", "https://b.openai.azure.com", ""],
-        "pool_model": ["sora-2", "", ""],
+        "pool_model": ["Fal-MiniMax-H3-Max", "", ""],
         "pool_key": ["key-a", "key-b", ""],
     })
     cfg = [c for c in store.list_provider_configs(kind="video") if c.id != ENV_VIDEO_ID][0]
     assert cfg.config["endpoints_csv"] == (
         "https://a.openai.azure.com, https://b.openai.azure.com")
-    assert cfg.config["models_csv"] == "sora-2, sora-2"     # the blank model defaults
-    pool = store.resolve_sora_settings(cfg.id).pool()
+    assert cfg.config["models_csv"] == "Fal-MiniMax-H3-Max, Fal-MiniMax-H3-Max"     # the blank model defaults
+    pool = store.resolve_video_settings(cfg.id).pool()
     assert [(r["endpoint"], r["key"]) for r in pool] == [
         ("https://a.openai.azure.com", "key-a"), ("https://b.openai.azure.com", "key-b")]
 
@@ -497,34 +497,34 @@ def test_saving_the_pool_rebuilds_the_aligned_csvs(dash, store):
 def test_a_pool_saved_without_keys_keeps_the_stored_ones(dash, store):
     cfg = ProviderConfig(kind="video", name="Pool", created_by=LOCAL_USER)
     cfg.set_config({"endpoints_csv": "https://a.openai.azure.com",
-                    "models_csv": "sora-2"})
+                    "models_csv": "Fal-MiniMax-H3-Max"})
     cfg = store.upsert_provider_config(cfg, secrets={"keys_csv": "kept"})
     dash().test_client().post("/settings/provider/video", data={
         "id": cfg.id, "name": "Renamed", "enabled": "on",
         "api_version": "preview", "max_attempts": "0",
-        "pool_endpoint": "https://a.openai.azure.com", "pool_model": "sora-2",
+        "pool_endpoint": "https://a.openai.azure.com", "pool_model": "Fal-MiniMax-H3-Max",
         "pool_key": "",
     })
     assert store.get_provider_config(cfg.id).name == "Renamed"
-    assert store.resolve_sora_settings(cfg.id).pool()[0]["key"] == "kept"
+    assert store.resolve_video_settings(cfg.id).pool()[0]["key"] == "kept"
 
 
 def test_a_changed_pool_cannot_keep_keys_that_no_longer_line_up(dash, store):
     """The stored keys are aligned to the stored endpoints by position, so adding
     a resource without its key would put the first key on the second resource."""
     cfg = ProviderConfig(kind="video", name="Pool", created_by=LOCAL_USER)
-    cfg.set_config({"endpoints_csv": "https://a.openai.azure.com", "models_csv": "sora-2"})
+    cfg.set_config({"endpoints_csv": "https://a.openai.azure.com", "models_csv": "Fal-MiniMax-H3-Max"})
     cfg = store.upsert_provider_config(cfg, secrets={"keys_csv": "kept"})
     resp = dash().test_client().post("/settings/provider/video", data={
         "id": cfg.id, "name": "Pool", "enabled": "on",
         "api_version": "preview", "max_attempts": "0",
-        "pool_endpoint": "https://new.openai.azure.com", "pool_model": "sora-2",
+        "pool_endpoint": "https://new.openai.azure.com", "pool_model": "Fal-MiniMax-H3-Max",
         "pool_key": "",
     }, follow_redirects=True)
     assert "no longer line up" in resp.get_data(as_text=True)
     saved = store.get_provider_config(cfg.id)
     assert saved.config["endpoints_csv"] == "https://a.openai.azure.com"
-    assert store.resolve_sora_settings(cfg.id).pool()[0]["key"] == "kept"
+    assert store.resolve_video_settings(cfg.id).pool()[0]["key"] == "kept"
 
 
 def test_some_keys_typed_and_some_blank_is_refused(dash, store):
@@ -542,7 +542,7 @@ def test_a_pool_with_no_resources_is_refused(dash, store):
     resp = dash().test_client().post("/settings/provider/video", data={
         "name": "Empty", "enabled": "on", "pool_endpoint": "", "pool_key": "",
     }, follow_redirects=True)
-    assert "at least one Sora resource" in resp.get_data(as_text=True)
+    assert "at least one video resource" in resp.get_data(as_text=True)
 
 
 # --- 4. sharing that actually shares --------------------------------------------------- #

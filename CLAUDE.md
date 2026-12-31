@@ -7,7 +7,7 @@ apps, connecting accounts, env vars) see [README.md](README.md) — don't duplic
 
 **AI Social Media Manager (AISMM)** — an autonomous, agent-driven framework that publishes content
 to Instagram, X (Twitter), YouTube, and TikTok. An [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/)
-agent researches a topic, generates media (Sora 2 video / gpt-image-1), writes a caption, and
+agent researches a topic, generates media (MiniMax H3 Max video / gpt-image), writes a caption, and
 publishes on a schedule. Python 3.10+, standalone repo (not part of SandBox, though it borrows its
 patterns).
 
@@ -29,8 +29,8 @@ python -m aismm.cli reconcile [--apply]   # fix runs marked failed whose post is
 # test / verify
 pytest -q                       # unit tests (no network, no creds needed)
 python scripts/smoke_llm.py     # verifies Azure/APIM LLM wiring (needs LLM creds)
-python scripts/smoke_sora.py    # generates one Sora clip (skips if unconfigured)
-python scripts/smoke_sora.py --pool   # print the Sora resource pool, no API calls
+python scripts/smoke_video.py   # generates one clip (skips if unconfigured)
+python scripts/smoke_video.py --check  # can each video resource serve? bills nothing
 node scripts/make_cronai_fixtures.mjs   # refresh the cronai parity fixture from the hosted engine
 ```
 
@@ -87,7 +87,7 @@ The publish gate is the core design point (autonomy + guardrail): the agent alwa
   registered via `register_tool(name, factory)` ([tools/registry.py](aismm/tools/registry.py)). Each
   builds an inner `@function_tool async def` that closes over the per-run `state`
   (`{account, instruction, store, run, assets, result}`). Return `None` to disable a tool for a run
-  (e.g. Sora when unconfigured). **No LLM calls inside a tool** — tools do deterministic work only;
+  (e.g. video when unconfigured). **No LLM calls inside a tool** — tools do deterministic work only;
   the tool docstring is what the model sees. The ONE exception is `describe_image`
   ([tools/vision_tool.py](aismm/tools/vision_tool.py)), which is inherently a model call: it keeps
   the rule as far as it can by doing the deterministic half itself (resolve target, fetch, sniff,
@@ -320,11 +320,11 @@ The publish gate is the core design point (autonomy + guardrail): the agent alwa
 
 | Path | Role |
 |---|---|
-| [aismm/config.py](aismm/config.py) | env → typed `Settings` (LLM toggle, Sora pool, paths, platform creds) |
+| [aismm/config.py](aismm/config.py) | env → typed `Settings` (LLM toggle, video pool, paths, platform creds) |
 | [aismm/llm.py](aismm/llm.py) | `build_model()` — Azure-direct **or** APIM client → `OpenAIResponsesModel` |
 | [aismm/agent/manager_agent.py](aismm/agent/manager_agent.py) | agent build + `Runner.run` + recovery |
 | [aismm/agent/prompts.py](aismm/agent/prompts.py) | inline system prompt + kickoff builder |
-| [aismm/tools/](aismm/tools/) | registry + web_search, sora_client/config, video/image/publish/context tools |
+| [aismm/tools/](aismm/tools/) | registry + web_search, video_client/config, clip_prompt, video/image/publish/context tools |
 | [aismm/platforms/](aismm/platforms/) | base + registry + instagram/twitter/youtube/tiktok |
 | [aismm/platforms/apps.py](aismm/platforms/apps.py) | which OAuth app credentials a connect uses (DB app → `.env` fallback) |
 | [aismm/platforms/setup_guides.py](aismm/platforms/setup_guides.py) | per-platform "where to get these credentials" text shown on the Apps page |
@@ -780,17 +780,17 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
 - **A "one big string" field gets a ROW EDITOR, and the parser stays the one place that knows the
   grammar** ([static/repeat.js](aismm/dashboard/static/repeat.js), `data-repeat` /
   `data-repeat-row` / `data-repeat-add`). X communities were `ID = Name`, one per line, commas
-  meaning something else; outreach targets carry their kind in a sigil (`#`/`r/`/`@`); the Sora pool
+  meaning something else; outreach targets carry their kind in a sigil (`#`/`r/`/`@`); the video pool
   was three comma-separated lists that had to line up by position. Each is now one thing per row
   with its own inputs, and the route rebuilds the stored text (`_community_entries`,
-  `_engagement_targets`, `_sora_rows`) — `twitter.parse_community_entries` and
+  `_engagement_targets`, `_pool_rows`) — `twitter.parse_community_entries` and
   `targets.parse_targets` are still the only grammar definitions. **The free-text field is still
   accepted when no rows are posted** (a script or bookmarked POST keeps working), one blank row is
   always rendered server-side so a value can be added without scripting, and JS only adds the `+`/`×`
   (hence the markup renders them `hidden`). Cloning a row resets a `<select>` by `selectedIndex`
   (assigning `''` selects nothing) and blanks any `data-repeat-blank-placeholder` — a "stored"
   placeholder is a lie on a new row.
-- **The Sora pool's three CSVs line up BY POSITION and the keys are never echoed back**, so they can
+- **The video pool's three CSVs line up BY POSITION and the keys are never echoed back**, so they can
   only be replaced as a SET. `save_provider_config` refuses a partial fill ("typing one means typing
   them all") and refuses blank keys when the endpoint list changed, because either would silently
   send one resource's key to another. Keying "keep this one" on the endpoint URL would mean reading
@@ -935,140 +935,72 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
 - **AI disclosure is per instruction too** (`Instruction.disclose_ai` checkbox). The global
   `AI_DISCLOSURE_ENABLED` is the master — an instruction may opt out below it, never back on.
 
-- **A failed shot is SKIPPED, not the end of the sequence** (`_MAX_SHOT_FAILURES`). The loop used to
-  `break` on the first failure, which turned one transient Sora error into "only 1 of 9 shots
-  rendered" — eight shots never even attempted, and a 12s stub of a 45s trailer. Shots are
-  independent clips, so a failure is a gap; only a systemic problem (3 failures: dead resource, no
-  credits) stops it. `failed_shots` names them and the `warning` tells the agent the merged clips
-  are still usable.
-- **Multi-clip video** ([tools/sequence_tool.py](aismm/tools/sequence_tool.py) +
-  [video.py](aismm/video.py)): Sora renders 4/8/12s, so longer videos are merged with
-  imageio-ffmpeg's bundled binary. Three consistency levers, all applied together because GenBox
-  applying one at a time still drifts: the `style` block is repeated in EVERY prompt, the reference
-  frame is explicitly described as the previous shot's final frame, and the sequence is **pinned to
-  one Sora resource** (remix is job-scoped — GenBox's per-clip failover destroyed it). Always
-  re-encode before concat and add silence to mute clips, or the merged file loses audio from the
-  first silent clip onward.
-- **A sequence is directed PER SHOT, not by one setting** ([tools/sequence_tool.py](aismm/tools/sequence_tool.py)):
-  `scene_seconds` (length), `scene_continuity` (`""` inherits, `"cut"`, `"remix"`) and
-  `reference_asset_paths` (one image per shot). One mode for a whole sequence is what produced
-  "gaps and repeats": every shot was told to CONTINUE the last one, so a jump to a new place came
-  out as another take of the same beat. `"cut"` gets its own prompt contract — *same film, new
-  shot* — and is never remixed, since remix means "the previous shot, advanced". The tail frame is
-  still extracted across a cut so a later shot can chain again.
-- **The refusal is about a HUMAN face, not about reference images.** `input_reference` is rejected
-  whenever it contains one and *who drew it is irrelevant* — a gpt-image-2 frame made to seed a shot
-  comes straight back. But an over-correction is also wrong: the guidance once read "only for
-  material with NO people in it … do not build a character sheet", which forbade the workflow that
-  is CORRECT for a stylised non-human cast (cartoon animals, toys, shapes), and an operator writing
-  a toddler-animation brief then had the tool docstrings fighting their instruction. So there are
-  **two ways to hold a cast together and they are exclusive PER SHOT**: remix (each shot edited from
-  an earlier clip) or a per-shot reference frame, all derived from one character sheet. A shot whose
-  picture is ACCEPTED is not chained, so giving every shot its own opening frame opts the video out
-  of remix — deliberate when every frame comes from the same sheet, an accident otherwise. The
-  prompt says to follow the brief and default to remix when it is silent. With people on camera the
-  reference route is simply unavailable and `style` + remix are all there is.
-- **`continuity="auto"` switches the REST of the sequence to remix after one refusal**
-  (`frames_refused` in [tools/sequence_tool.py](aismm/tools/sequence_tool.py)). The refusal is proof
-  this material has faces in it, so re-offering a frame on every remaining shot buys nothing and
-  costs a failed create each time; tail-frame extraction stops too. One shot pays for the discovery.
-- **EVERY chained shot is a remix, cuts included, and its SOURCE is a per-shot choice**
-  (`continuity` defaults to `"remix"`; `scene_remix_from`). Remix is the only continuity lever that
-  survives the face rule, so it is not reserved for "continuing" shots: on a **cut** the source
-  fixes the LOOK and `build_clip_prompt`'s cut wording asks for a new moment ("the video you are
-  editing is shot N … ONLY to fix the look"). Treating a cut as *no source* is what let the cast
-  change across a jump. `scene_remix_from` is a SEPARATE axis from `scene_continuity` — that one
-  says what the prompt asks for, this one says where the pixels come from. Default `0` = the
-  previous shot (the action advances), but every forward link drifts further, so a shot returning
-  to the opening framing names shot 1: `[0, 0, 1, 0, 1]`. **Forward for continuity, back for
-  recall.** An impossible source (forward reference, failed shot) falls back to the previous shot
-  and says so in `timing_notes` rather than costing the clip. A cut is only remixed when the
-  sequence is chaining at all — `continuity="none"` chains nothing.
-- **A remix inherits its source's duration, and that is ACCEPTED, not worked around.** An earlier
-  version rendered a shot fresh to honour its `scene_seconds`; that throws away the only continuity
-  lever there is. So the video is **n × `seconds_each`** — 3 shots at 12s IS 36 seconds — and
-  varying `scene_seconds` under a remix mode produces ONE up-front `timing_notes` entry rather than
-  per-shot surprises after the money is spent.
-- **Pacing is fixed in the WRITING, not in the lengths** (`plan_shot_timing` →
-  `estimate_speech_seconds` + `_FILL_FLOOR`/`_FILL_CEILING`). Since the length is fixed, the two
-  reported failures are both authoring errors: `over` (dialogue overruns → cut off mid-sentence)
-  and `under` (dead air at the back of the shot). The target is a **band, not a number** — writing
-  to exactly the clip length is what breaks a sentence when the model delivers it slower than the
-  arithmetic predicts, so the margin IS the feature. Deterministic arithmetic, hence a tool rather
-  than prompt advice; the prompt's job is to say every cut lands on a clip boundary and a scene
-  change inside a clip is described in that shot's own prompt.
-- **Shots render ONE AT A TIME on ONE resource; the pool balances between runs, not within one.**
-  Shot N+1 may need to remix N or chain from its final frame, so it cannot start before N finishes,
-  and a job id only exists on the resource that created it — `create_clip_with_failover` is used for
-  shot 1 alone, and everything after it goes through `create_clip(resource, …)` on the pinned
-  resource. Never parallelise the shot loop or add mid-sequence failover; the round-robin cursor
-  advancing per run is what spreads load.
-- **A supplied image is a LOOK, not a paused video** (`from_supplied_image` in `build_clip_prompt`).
-  The continuity wording tells Sora to *resume* from the frame; applied to a panel the operator
-  chose, that asks it to continue an action that never happened. A supplied image wins over the
-  chained frame at that index — naming a panel for a shot is more specific than "continue" — which
-  also means **a shot with its own picture is not chained at all**, so giving every shot a reference
-  silently opts the whole video out of remix and `scene_remix_from` never applies. A seven-shot
-  trailer planned `[0, 1, 2, 2, 4, 5, 6]` and remixed nothing. That case is now a `timing_notes`
-  entry naming the unchained shots.
-- **A refused reference is the AGENT's decision now, not the code's** (`on_reference_refused`,
-  default `"ask"`). Reported as "why are some videos generated without the reference picture" and
-  backed by trace `01a0bbaa`: 8 references given, 4 refused, and choosing the fallback for all four
-  produced a measurably WORSE video than asking would have — shots 4–7 each remixed the one before
-  (the tool's own drift warning fired) and, because a remix inherits its source's duration, the reel
-  came out **48.6s against the 60.3s planned**. The agent had other saved panels and was never
-  offered the choice; only it knows which picture shows that beat. So the first refusal now returns
-  `error="reference_refused"` with the shot, the picture, Sora's own reason — and **every clip
-  already rendered, saved and named** — so answering costs one shot, not the sequence
-  (`rendered_asset_paths` feeds them back). Three things that make it safe: a re-used clip has **no
-  job id**, so it cannot be a remix SOURCE (a Sora job lives only on the resource that made it) and
-  a later shot chaining from one falls back; `reference_refused` is **excluded from the
-  `video_failures` circuit breaker**, or two refused panels would lock video generation for the rest
-  of the run; and the prompt tells the agent how to answer, or it reads the question as a failure.
-  `"fallback"` keeps the old automatic behaviour for a pool of panels with no alternatives.
-- **Quote Sora's refusal, never diagnose it.** The note asserted "it rejects images containing human
-  faces" whatever came back, while the live refusals were `moderation_blocked` — the Azure content
-  filter, which is about that PANEL and covers far more than faces. The real code and message were
-  logged and then dropped, so the agent was told a cause the code invented and could not act on the
-  one it had. `_refusal_reason` pulls the code+message out of the job error and
-  `reference_notes`/`reason` carry it verbatim, because the two need opposite fixes: a face means
-  describe the character in `style`, a moderation block means pass a different picture.
-- **A refused reference falls back to the sequence's own continuity, never to nothing.** The
-  earlier rule — retry that shot WITHOUT the image, since a remix "would quietly answer a different
-  request" — is REVERSED: the picture is out of play either way (Sora will not look at it), so the
-  only question left is what anchors the shot, and any anchor from this sequence beats none. On the
-  trailer above, shots 2 and 6 were the only unanchored ones and the only two whose cast changed.
-  `perform_create_sequence` now walks three rungs and records which one it used in `how`: **remix an
-  earlier shot** (`remix(shot N, image refused)`), else **borrow a picture Sora has already
-  ACCEPTED** in this run (`accepted_seeds` → `create+image(shot N's, image refused)`; a refusal is
-  about the picture, not the account, so one that already went through is known usable), else the
-  prompt and `style` alone (`create(image refused)`), which is reported as `stranded`.
-- **Pin the CAST, let the story move** (`_CAST_CONTRACT`, on every shot of a multi-shot video). The
-  continuity clause used to order "keep its subject, wardrobe, LOCATION, LIGHTING and framing
-  exactly" and the scene below it would ask for twilight on a hill in the rain — a prompt at war
-  with itself. A model resolves that by regenerating, and what it regenerates is the *characters*: a
-  five-shot children's animation whose remix chain was completely intact still ended with different
-  animals than it opened with. So the invariant (characters, designs, wardrobe, colours, art style)
-  is stated separately and absolutely, while place, time of day, light and framing explicitly follow
-  the shot. The contract goes on the first shot and on a shot whose chain broke too — a clip
-  rendered from the prompt alone is exactly where the cast is most likely to change.
-- **A remix carries the source clip's SOUND as well as its picture** (`_AUDIO_CONTRACT`, appended to
-  both remix clauses in `build_clip_prompt`). A live reel planned `scene_remix_from=[0, 1, 1]` — two
-  shots edited from shot 1 — and spoke shot 1's sentence over all three visibly different scenes,
-  each of which had been written its own line. The scenario *was* split correctly, so splitting is
-  not where this is fixed: every clause in the prompt pinned pictures and none mentioned audio. The
-  contract says the picture is what is being edited, the words are only the ones in this shot's
-  scene, and a shot with no line has no speech (music and effects are the brief's call). It rides the REMIX paths only — a created shot has no
-  source to inherit from, and the clause would be noise.
+- **Video is Fal MiniMax H3 Max on Azure Foundry** ([tools/video_client.py](aismm/tools/video_client.py)),
+  since Sora 2 was switched off on 2026-11-02. REST, all measured live on 2026-12-31: `POST
+  {resource}.services.ai.azure.com/providers/falai/v1/minimax/h3-max/{text|image|reference}-to-video`
+  with header `api-key` (a Bearer token is a 401), then poll `/requests/{id}/status`, then
+  `GET /requests/{id}`. `prompt_expansion_mode` is REQUIRED and sent as `disabled`, so nobody
+  rewrites our lines and cut times. The video URL needs the api-key too, and `create_clip` sends it
+  only when the host is the resource's own. **A refused job ends COMPLETED**: the reason is the 422
+  body of the result call, raised as `ClipRefused` (`about_input` says picture or wording). That is
+  an ANSWER, so it is never tried on the rest of the pool. A bad parameter is a 400 whose `detail` is
+  a JSON *string*. A missing deployment is also a 400 (`wrong_deployment_name`). Each deployment
+  takes 2 requests a minute: a 429 marks the member busy until its `retry-after-ms` (busy is not
+  broken) and another one takes the clip; when all are busy the clip waits. Clips are 2 to 15 whole
+  seconds, 480P / 768P (default) / 1080P via `VIDEO_RESOLUTION`. fal runs OUTSIDE Microsoft's
+  facilities: prompts and pictures go to fal, and Microsoft's data terms don't cover them.
+- **Continuity is SHOWING the cast, not chaining clips** ([tools/sequence_tool.py](aismm/tools/sequence_tool.py)).
+  Sora refused faces, so everything hung on remix, which drifted, copied its source's length and
+  sound, and forced one resource in strict order. This model takes pictures of people. Every clip
+  after the first gets stills of clip 1 (`_anchor_stills`), plus `cast_asset_paths` if there is a
+  character sheet, so all clips are compared with the SAME picture and nothing drifts. There is no
+  remix, no job affinity and no `scene_remix_from`. `scene_continuity="continue"` starts a clip on
+  the last frame of the one before. A clip waits only for EARLIER clips (clip 1, the one it
+  continues, its voice samples), so the rest run in parallel without a possible deadlock. The stills
+  are taken under a lock: two clips asking at once once sent the second out with no pictures.
+- **Voices are kept by ID.** A speaker written `(S1)` in every scene sounds the same: the first clip
+  where only they talk goes to later clips as an audio sample. Measured median pitch: 168 Hz
+  original, 180 with the sample, 208 to 211 without. A clip with two speakers is never a sample.
+- **What goes in a clip's prompt is in one file** ([tools/clip_prompt.py](aismm/tools/clip_prompt.py)),
+  and each rule there comes from a test render. `[Shot 2] At 00:05.000, the camera cuts to ...` cuts
+  on that frame, so cuts belong INSIDE long clips; no marker means we add "One continuous shot".
+  Lines are `<d>[Language] words</d>`, because plain double quotes mean on-screen text to this model;
+  `tag_lines` converts quoted speech but leaves a sign reading "OPEN" alone. With room left after a
+  line the model invents words, hence `ONLY_THESE_WORDS`; it is about words only, never music. Every
+  picture is named by number and given a job. The scene goes LAST and untouched, since the agent may
+  end it with sound and music paragraphs.
+- **Scenes know nothing of each other.** A night story turned to daylight in clips 2 and 3 because
+  only scene 1 said night: the cast rule keeps characters, the place and light follow the scene. The
+  prompt makes the agent repeat time of day and light every time.
+- **The words set the length** (`plan_clip_lengths`). Any whole second works now, so
+  `plan_shot_timing` RETURNS lengths instead of making the writing fit 12s: 2.3 words a second plus
+  lead-in and tail, at most 85% full, since a line that fills the clip gets cut off. `plan_segments`
+  hits any total exactly with the fewest clips. A cut placed after the clip's end is refused before
+  anything is paid for (`late_cuts`).
+- **A refused picture is the AGENT's decision** (`on_reference_refused="ask"`): the call returns
+  `reference_refused` with the model's own words (quote them, never diagnose) and
+  `rendered_asset_paths`, so answering costs one clip. OUR stills and voices being refused is no
+  question for the agent: they are dropped, the clip is made again, and a note says so. Neither a
+  refusal nor a late cut counts toward `video_failures`, which is for a broken service.
+- **A failed clip is a gap, not the end** (`_MAX_CLIP_FAILURES`, 3): the others are merged,
+  `failed_clips` names it, and the same `rendered_asset_paths` repair it for the price of one clip.
+  Every clip is measured; report the real duration, never the plan. `concat_clips` re-encodes and
+  adds silence to mute clips, or the merge loses its sound from the first mute one on.
+- **Keep the tool and argument names** `generate_video`, `plan_video`, `plan_shot_timing`,
+  `create_video_sequence`, `scenes`, `style`, `scene_seconds`, `reference_asset_paths`: saved
+  instructions list the tools and briefs name the arguments.
+- **Only a person sets the pool's keys** (`scripts/set_video_pool.sh user@host`): it finds every
+  resource with the deployment through the Azure CLI and writes endpoints and keys to the server's
+  `.env` over stdin, without showing them. The repo is public: no resource names in docs.
 - **A brief asking for a near-silent video is a DIRECTION, and the prompt had no counterpart for
   it.** The same reel's brief said "mostly without talking or text"; the agent wrote a voiceover into
   all three scenes *and* put "Persian dialogue is spoken by a calm female voice" into `style` — which
   is repeated verbatim, so it asked for a voice in every clip. Every piece of video guidance presumed
   speech (`plan_shot_timing` "whenever anyone speaks", the over/under pacing rules), so nothing ever
-  said how to honour a brief that asks for little of it. Step (b) of DIRECT IT now decides how much
+  said how to honour a brief that asks for little of it. Step (a) of DIRECT IT now decides how much
   is spoken *from the brief* before anything is written, `style` is documented as looks-only ("a
   voice described there speaks in every clip"), and a silent shot with real action is explicitly not
-  `under` — `plan_shot_lengths` already scored it `ok`, but only the tool knew that.
+  `under` — `plan_clip_lengths` already scored it `ok`, but only the tool knew that.
 - **What a video SOUNDS like is the INSTRUCTION's decision: our prompt and code stay neutral**
   (reported as "why are all the recent videos silent?"). They were not silent files: the
   09-21/09-22 preschool reels were 60s of stream ambience at about -18 dB with no silence gap,
@@ -1078,9 +1010,7 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   the prompt said "a shot you give no line to is silent". The first fix swung the other way (a
   prompt rule saying quiet videos get music, plus a code-injected `_SOUNDTRACK_FALLBACK`), and the
   operator rejected it: **music is a creative choice, and it belongs in the brief**. So the
-  contract now only stops the source clip's WORDS carrying over ("if none are written there,
-  nobody speaks. Everything else about the sound follows the style and the shot below"), the
-  prompt says speech and sound are separate and to take music and effects from the brief without
+  rules in `clip_prompt` are about WORDS only (nobody invents any), the prompt says speech and sound are separate and to take music and effects from the brief without
   adding or ruling out what it doesn't mention, and `style` carries music only when the brief asks
   for it. `tests/test_video_soundtrack.py` pins this in both directions: no text of ours may add
   music, and none may rule it out. Want music on a channel? Write it in that instruction's brief.
@@ -1137,9 +1067,9 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   asking the kids channel for silence, and its 09-24/09-25 episodes had a line in every shot. On
   09-26 ("how does a bell make a sound?") the agent chose "word-free" itself, wrote "a gentle
   word-free story" into memory, and the next night copied that as precedent. Over September, 19 of
-  28 sequences had no spoken line anywhere. The prompt's step (b) now says word-less is the
+  28 sequences had no spoken line anywhere. The prompt's step (a) now says word-less is the
   OPERATOR's decision (not the audience's age, not a sound being the lesson, not memory), and the
-  backstop refuses a video with no spoken line in any shot or the style **before any Sora call**,
+  backstop refuses a video with no spoken line in any shot or the style **before any video call**,
   unless `wordless=True`, which is appended to `run.log`. A refusal is not a video failure (it
   returns before the `video_failures` circuit breaker). A spoken line means **quoted words or an
   explicit narrator/voice-over**, nothing looser: `Name:` also matched "A quiet wide view of the
@@ -1147,58 +1077,17 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   checked against every real sequence of the month before shipping, and the false positives are
   kept as test cases in `tests/test_video_speech.py`. Negations ("no speech", "no narrator") are
   stripped first, since the agent writes them into scenes and styles.
-- **Every forward link is another generation away from shot 1** (`_CHAIN_DRIFT_LINKS`). `[0, 0, 0,
-  0, 0]` is a legal chain and a drifting one; past three consecutive `remix(previous)` links
-  `timing_notes` says so and suggests anchoring the later shots back to an early shot (`[0, 0, 1, 1,
-  1]`). Reported rather than rewritten — where to re-anchor is a directing decision.
-- **Re-anchoring has its own failure, so the consecutive default STANDS unless there is a reason.**
-  The drift warning above only covers one direction; below `_CHAIN_DRIFT_LINKS` the chain cannot
-  drift far enough to need protecting, and two shots edited from the SAME source play as two takes
-  of one beat — the picture-side twin of the repeated narration. The 3-shot reel that planned
-  `[0, 1, 1]` had nothing to protect against. So `timing_notes` now reports a non-default
-  `scene_remix_from` in a sequence of `_CHAIN_DRIFT_LINKS` shots or fewer, and step (e) of DIRECT IT
-  names the only two reasons to depart from the default: the video is long enough to drift, or a
-  shot deliberately RETURNS to an earlier framing. Reported, never rewritten, like its mirror.
-- **`seconds_each` defaults to 12, deliberately.** The agent was picking 4s clips and the result read
-  as a slideshow; 12s is fewer seams, less drift and room for the action to move. Per-shot lengths
-  are the rhythm lever, not the default.
-- **Sora refuses `input_reference` containing human faces, so IDENTITY lives in `style`.** A single
-  seed whose face was not visible let Sora invent a different character entirely. `style` is repeated
-  verbatim in every prompt and survives a refusal, so the character description belongs there; the
-  result reports `reference_images_used` vs `..._given` plus `reference_notes` naming the refused
-  shots, which are exactly the ones now depending on `style`. A collage of panels is NOT a fix:
-  `input_reference` is a starting frame, so a collage yields a video of a collage, and compositing
-  several panels makes a visible face — and thus a refusal — more likely, not less.
-- **A remix chains from the PREVIOUS shot, never from shot 1.** Anchoring every fallback remix to
-  shot 1 was the original design and it published a reel whose opening moment played three times:
-  each later shot applied its own prompt to the same untouched starting point, so nothing advanced.
-  `input_reference` is refused for *every* shot once people are on camera, so this path is the
-  common case, not the edge case. Chained drift is the lesser evil; repetition is not a video.
-- **A remix inherits its source clip's duration** — `remix_video_job` takes only a prompt. A shot
-  asking for 8s that falls back to remixing a 4s clip renders **4s**, which is how a 4/4/4/8 plan
-  shipped as 16s while reporting 20s. Every clip is measured after the fact (`video.duration_seconds`
-  per clip); `shots[].seconds` is the REAL length, `requested_seconds` appears only when they differ,
-  and `warning` tells the agent to caption the real duration. Never report the requested value.
-- **Sora 2** ([tools/sora_client.py](aismm/tools/sora_client.py)): job-scoped — a job id only exists
-  on the resource that created it, so create/poll/download must stay on one resource. The pool
-  round-robins **at the job level** (`sora_config.next_resource`); never front it with a round-robin
-  gateway. `create_clip_with_failover` retries a failed clip on a *different* resource
-  (`exclude_endpoints`) and returns the serving resource + job id, since only that resource can
-  poll/download/remix the job — same scheme as SandBox/GenBox's `_safe_create`. Log Azure's response
-  body on failure (`format_http_error`); httpx's message alone omits the reason. Sora 2 has **no
-  seed**; `input_reference` rejects human faces. The Videos API is announced for shutdown ~Sep 24
-  2026 — the tool is behind the registry so a successor can replace it.
 - **Failover balances load; it cannot invent a healthy resource — and the old message hid that**
   (reported as "video generation is failing for 3 days … one of my subscriptions has been disabled,
   but it should have used the other ones as it is doing load balancing!"). It HAD used the other
   one. Two pool members, two **permanent** misconfigurations that look identical in a run log:
   `pocs-openai-veronica` had a `sora-2` deployment but the api-key in the pool had been **rotated**
-  (401 "invalid subscription key"), and `pocs-openai-pietro` had a live key and **no Sora deployment
+  (401 "invalid subscription key"), and `pocs-openai-pietro` had a live key and **no video deployment
   at all** (404 "The API deployment for this resource does not exist") — it had been a phantom pool
   member since the day it was added, invisible while veronica worked. Rotating between those two
   could never produce a clip, and `create_clip_with_failover` reported only the LAST exception, so a
   three-day outage read as one 404 on one resource. So: `_permanent_reason(status, body, resource)`
-  separates "this can NEVER serve Sora" (401/403 key, 404 deployment) from "this may pass" (429,
+  separates "this can NEVER serve the model" (401/403 key, 404 deployment) from "this may pass" (429,
   5xx, timeouts) and `_pool_failure_message` names **every** member and what it answered, plus
   whether retrying is hopeless. A permanent verdict is memoized in an `unusable` dict the CALLER
   owns — one per sequence (`sequence_tool`) or per clip-with-and-without-its-reference
@@ -1210,11 +1099,11 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   never deployed — but the discovery used to die with the caller (a per-sequence `unusable` dict).
   So every run started blind, the round-robin handed out the same dead member first, and every run
   paid the same 401 before reaching the one that works (run 5afab777: veronica 401 → gioak, on a
-  pool where veronica had been dead for days). `sora_config` now keeps a process-wide health map
+  pool where veronica had been dead for days). `video_config` now keeps a process-wide health map
   and `next_resource` PREFERS the members that can actually serve. Measured on that pool shape:
   8-shot sequences went from 2 wasted calls **every** run to 2 on the first and **0** after.
   Four things hold it together:
-  **(1) A verdict EXPIRES** (`health_ttl_seconds`, `SORA_HEALTH_TTL_SECONDS`, 900s). Both permanent
+  **(1) A verdict EXPIRES** (`health_ttl_seconds`, `VIDEO_HEALTH_TTL_SECONDS`, 900s). Both permanent
   failures are fixed in Azure, where this process cannot see it, so a forever-blacklist would need a
   restart to undo. **(2) Keyed on endpoint AND a fingerprint of the key** — the fix for a rejected
   key is a *different key on that same endpoint*, and keying on the endpoint alone would leave the
@@ -1224,31 +1113,31 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   attempting a single call, unable ever to climb back out. A remembered verdict is a GUESS about a
   resource nobody has called this run, so it steps aside only while a better member exists.
   **(4) Transient failures (429/5xx) are never remembered** — they say nothing about whether the
-  resource can serve Sora. `_report_skips` logs the skip-set when it CHANGES, not once per clip,
+  resource can serve the model. `_report_skips` logs the skip-set when it CHANGES, not once per clip,
   because a pool quietly routing around its dead members looks identical in a log to a pool that
   only ever had one member.
 - **A create can never be a free health probe: Azure validates PARAMETERS before deployment
-  routing.** Measured — `seconds=3` returns 400 on a resource with no Sora deployment, so an
+  routing.** Measured — `seconds=3` returns 400 on a resource with no video deployment, so an
   intentionally-invalid create tells you nothing about whether the model is there. The listing is
   the free probe, and only on the OLD surface: `GET {endpoint}/openai/deployments?api-version=
   **2022-12-01**` works, while `/openai/v1/deployments?api-version=preview` and
   `?api-version=2024-06-01` both 404. Hence `check_resource`/`check_pool` and
-  `python scripts/smoke_sora.py --check`, which reproduces the whole diagnosis above in seconds,
+  `python scripts/smoke_video.py --check`, which reproduces the whole diagnosis above in seconds,
   creates no job and bills nothing. Run it before believing a pool is load-balancing.
 - **A listed deployment is not a working one: read its `status`.** Azure ended inference for every
   `sora-2` version on **2026-11-02** (the `/openai/models` listing carries the date as
   `deprecation.inference`). The deployments stayed in `/openai/deployments` with `status: "failed"`,
   so `check_resource` kept saying "sora-2 is deployed" while every create on every pool member
   answered `400 BadRequestForDependentService` in about a second. `check_resource` now requires
-  `status == "succeeded"`. The Azure OpenAI catalog had NO video model left after that date, so
-  every video run fails until a different video provider is wired in behind the registry.
+  `status == "succeeded"`. Azure OpenAI had no video model left after that date;
+  the replacement is the fal model in Foundry, above.
 - **One LangSmith trace per run, named after the INSTRUCTION** (`manager_agent._trace_name` /
   `_trace_metadata` around the whole of `run_for_account`'s agent section). The SDK's default
   workflow name is "Agent workflow", so every trace in the project had the same name and finding the
   failing video run meant opening them one by one — and the recovery nudge and `maybe_compact`'s LLM
   call arrived as SEPARATE traces, detached from the run that caused them. `group_id` is the `Run`
   id so a retry sits with its original, and the metadata carries instruction/account/run/workspace
-  ids to get from a trace back to the row. Keep the `finally` (browser close, Sora ContextVar reset)
+  ids to get from a trace back to the row. Keep the `finally` (browser close, video ContextVar reset)
   and the compaction INSIDE the `with trace(...)`. Verified against LangSmith with a probe trace:
   the workflow name becomes the trace name, `metadata` lands under `extra.metadata` and `group_id`
   arrives as `thread_id`. Note `langsmith run get --format json` prints a TRIMMED run (no `extra`
@@ -1399,7 +1288,7 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
 - **There is NO music/audio parameter in the Content Publishing API.** A container takes
   `image_url`/`video_url`, `media_type`, `caption`, `is_carousel_item`, `upload_type`,
   `is_ai_generated` and branded-content fields — nothing for Instagram's audio library. Audio can
-  only arrive already inside the video file (Sora clips carry their own; `video.concat_clips`
+  only arrive already inside the video file (generated clips carry their own; `video.concat_clips`
   preserves it). Don't add a "music" argument; it cannot be implemented, and the publish docstring
   says so to stop the agent claiming a soundtrack in a caption.
 - **A caption is held to the platform's hard limit in CODE** ([captions.py](aismm/captions.py),

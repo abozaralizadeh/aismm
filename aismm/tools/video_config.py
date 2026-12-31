@@ -1,10 +1,10 @@
-"""Sora 2 pool selection + format constants.
+"""The video pool, its health, and what the model accepts (Fal MiniMax H3 Max).
 
-The pool comes from :mod:`aismm.config` (comma-separated, index-aligned endpoints
-/ keys / models). Load is spread across resources by round-robin **at the job
-level** — a Sora job id only exists on the resource that created it, so a whole
-create/poll/download lifecycle must stay pinned to one resource. Never place a
-round-robin gateway in front of these endpoints.
+The pool comes from :mod:`aismm.config` (comma-separated, index-aligned endpoints / keys /
+models). Load is spread by round-robin **per clip**: a request id only exists on the
+resource that accepted it, so one clip's submit/poll/download stays put, but the clips of
+one video may each be made by a different resource. Never put a round-robin gateway in
+front of these endpoints.
 """
 from __future__ import annotations
 
@@ -14,33 +14,43 @@ import threading
 import time
 from contextvars import ContextVar
 
-from ..config import SoraSettings, settings
+from ..config import VideoSettings, settings
 
-logger = logging.getLogger("aismm.sora")
+logger = logging.getLogger("aismm.video")
 
-# Sora 2 supports 4 / 8 / 12 second clips and OpenAI-style "WxH" size strings.
-ALLOWED_SECONDS = (4, 8, 12)
-SIZE_PORTRAIT = "720x1280"    # 9:16 — Reels / TikTok / Shorts
-SIZE_LANDSCAPE = "1280x720"   # 16:9 — YouTube / X
+# Any length in this range works, so clips are cut to fit the story and not the other way
+# round. (The model goes down to 0.92s; nothing worth watching is that short.)
+MIN_SECONDS = 2
+MAX_SECONDS = 15
+ASPECT_RATIOS = {"portrait": "9:16",      # Reels / TikTok / Shorts (768x1344 at 768P)
+                 "landscape": "16:9",     # YouTube / X
+                 "square": "1:1"}
 
 _rr_lock = threading.Lock()
 _rr_index = 0
 
-# The per-run Sora connection, when an instruction selected one. Set by
+# The per-run video connection, when an instruction selected one. Set by
 # manager_agent for the duration of a run (reset in its finally). It is a
 # ContextVar, not module state, because these functions are called DEEP in
-# sora_client — below any state-closure tool — and each account run executes in
+# video_client — below any state-closure tool — and each account run executes in
 # its own thread via asyncio.run, so a per-run pool must not leak across runs.
-# ``None`` falls back to the deployment ``.env`` pool (settings.sora).
-_ACTIVE: ContextVar[SoraSettings | None] = ContextVar("active_sora", default=None)
+# ``None`` falls back to the deployment ``.env`` pool (settings.video).
+_ACTIVE: ContextVar[VideoSettings | None] = ContextVar("active_video", default=None)
 
 
-def _active() -> SoraSettings:
-    return _ACTIVE.get() or settings.sora
+def _active() -> VideoSettings:
+    return _ACTIVE.get() or settings.video
 
 
-def api_version() -> str:
-    return _active().api_version
+def resolution() -> str:
+    return _active().resolution
+
+
+def aspect_ratio(orientation: str) -> str:
+    """The model's name for an orientation; anything unknown is landscape, as before."""
+    word = (orientation or "").strip().lower()
+    return next((ratio for name, ratio in ASPECT_RATIOS.items() if word and name[0] == word[0]),
+                ASPECT_RATIOS["landscape"])
 
 
 def pool() -> list[dict]:
@@ -52,13 +62,12 @@ def enabled() -> bool:
 
 
 def job_timeout_seconds() -> float:
-    """How long ONE Sora job may run before it is abandoned.
+    """How long ONE clip may take before it is retried on a different resource.
 
-    A ceiling on a single clip, not on the sequence: the caller retries a timed
-    out clip on a different resource. Twelve-second clips normally return in
-    minutes, so this only fires when a resource has stopped answering.
+    A clip normally takes 6 to 20 seconds, so this only fires when a resource has
+    stopped answering.
     """
-    return float(settings.sora_job_timeout_seconds or 1800)
+    return float(settings.video_job_timeout_seconds or 600)
 
 
 def pool_size() -> int:
@@ -68,8 +77,8 @@ def pool_size() -> int:
 def max_attempts() -> int:
     """How many resources a single clip may try before giving up.
 
-    ``SORA_MAX_ATTEMPTS`` overrides; 0 (the default) means auto — every resource
-    in the pool, capped at 3 so one clip can't spend three poll timeouts' worth
+    ``VIDEO_MAX_ATTEMPTS`` overrides; 0 (the default) means auto — every resource
+    in the pool, capped at 3 so one clip can't spend three timeouts' worth
     of a run walking a large pool.
     """
     configured = _active().max_attempts
@@ -103,7 +112,7 @@ def _health_key(resource: dict) -> str:
 
 
 def mark_unusable(resource: dict, reason: str) -> None:
-    """Record that this resource cannot serve Sora, for ``health_ttl_seconds``."""
+    """Record that this resource cannot serve the model, for ``health_ttl_seconds``."""
     if _active().health_ttl_seconds <= 0:
         return
     with _health_lock:
@@ -145,16 +154,37 @@ def reset_health() -> None:
     """Forget every verdict (tests, and an operator who has just fixed the pool)."""
     with _health_lock:
         _health.clear()
+        _busy_until.clear()
+
+
+# --- rate limits ---------------------------------------------------------------- #
+# The deployments allow very few requests a minute (2 as created), and the number is
+# whatever the operator sets in Azure. So nothing is counted here: a 429 says when that
+# resource's slot frees, and until then the pool picks another one.
+_busy_until: dict[str, float] = {}
+
+
+def mark_busy(resource: dict, seconds: float) -> None:
+    with _health_lock:
+        _busy_until[_health_key(resource)] = time.time() + seconds
+
+
+def busy_seconds(resource: dict) -> float:
+    """How long until this resource's rate limit frees a slot; 0 when it is free."""
+    with _health_lock:
+        return max(_busy_until.get(_health_key(resource), 0.0) - time.time(), 0.0)
 
 
 def next_resource(exclude_endpoints: set[str] | None = None) -> dict:
     """Round-robin pick of a usable ``{endpoint, key, model}`` resource.
 
-    Two filters, both of which step aside rather than empty the pool — asking a
+    Three filters, all of which step aside rather than empty the pool — asking a
     known-bad resource beats raising "nothing to try":
 
     * ``exclude_endpoints`` — already failed THIS clip, so a retry lands elsewhere;
-    * resources currently marked unusable (see :func:`unusable_reason`).
+    * resources currently marked unusable (see :func:`unusable_reason`);
+    * resources at their rate limit (see :func:`busy_seconds`). When all of them are,
+      the one that frees first is returned and the caller waits for it.
 
     Round-robin still spreads load, but only across the members that can actually
     serve: balancing over a dead resource is not balancing, it is a wasted call
@@ -163,8 +193,8 @@ def next_resource(exclude_endpoints: set[str] | None = None) -> dict:
     usable = pool()
     if not usable:
         raise RuntimeError(
-            "No Sora resources configured. Set AZURE_OPENAI_ENDPOINT_SORA / "
-            "AZURE_OPENAI_API_KEY_SORA (comma-separated for multiple resources)."
+            "No video resources configured. Set AZURE_VIDEO_ENDPOINTS / "
+            "AZURE_VIDEO_KEYS (comma-separated for multiple resources)."
         )
     if exclude_endpoints:
         remaining = [r for r in usable if r["endpoint"] not in exclude_endpoints]
@@ -173,6 +203,10 @@ def next_resource(exclude_endpoints: set[str] | None = None) -> dict:
     healthy = [r for r in usable if not unusable_reason(r)]
     if healthy:
         usable = healthy
+    free = [r for r in usable if not busy_seconds(r)]
+    if not free:
+        return min(usable, key=busy_seconds)
+    usable = free
     global _rr_index
     with _rr_lock:
         resource = usable[_rr_index % len(usable)]
@@ -180,6 +214,10 @@ def next_resource(exclude_endpoints: set[str] | None = None) -> dict:
     return resource
 
 
-def normalize_seconds(seconds: int) -> int:
-    """Snap a requested duration to the nearest allowed Sora clip length."""
-    return min(ALLOWED_SECONDS, key=lambda s: abs(s - int(seconds)))
+def clamp_seconds(seconds: float | None, default: float = 10) -> int:
+    """A clip length the model accepts, in whole seconds."""
+    try:
+        wanted = round(float(seconds or default))
+    except (TypeError, ValueError):
+        wanted = round(default)
+    return min(max(wanted, MIN_SECONDS), MAX_SECONDS)

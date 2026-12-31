@@ -1,4 +1,4 @@
-"""User-managed IMAGE and VIDEO (Sora) connections — ``ProviderConfig``.
+"""User-managed IMAGE and VIDEO connections — ``ProviderConfig``.
 
 The image/video parallel of ``test_llm_connections``: the same sharing model
 (own / workspace-shared / owner-people-shared, plus an ``.env`` sentinel) applied
@@ -6,20 +6,20 @@ to the two generation providers. What must hold, pinned here without a network:
 
 * a config round-trips its non-secret fields in BOTH backends, and the secret(s)
   round-trip ONLY through the decrypt path (``resolve_image_settings`` /
-  ``resolve_sora_settings``) — ``list_provider_configs`` never leaks plaintext;
-* the env sentinels resolve to ``settings.image`` / ``settings.sora``;
+  ``resolve_video_settings``) — ``list_provider_configs`` never leaks plaintext;
+* the env sentinels resolve to ``settings.image`` / ``settings.video``;
 * a video config carries a POOL (comma-separated endpoints/keys/models);
 * the shared ACL (``can_select`` / ``visible_provider_configs``) works on a
   ``ProviderConfig`` unchanged;
 * image/video are OPTIONAL — an inaccessible/disabled config resolves to ``None``
   (tool disabled), never a run failure;
-* the runtime threads a per-run image ``ImageSettings`` and Sora pool without
-  mutating any global (image client cache; ``sora_config`` ContextVar).
+* the runtime threads a per-run image ``ImageSettings`` and video pool without
+  mutating any global (image client cache; ``video_config`` ContextVar).
 """
 import pytest
 
 from aismm import config as config_module
-from aismm.config import ImageSettings, SoraSettings
+from aismm.config import ImageSettings, VideoSettings
 from aismm.llm_access import (
     can_select, env_provider_config, is_owned, visible_provider_configs,
 )
@@ -41,7 +41,7 @@ _ID = pytest.mark.parametrize(
     "label,store", _both_backends(), ids=lambda v: v if isinstance(v, str) else "")
 
 _KEY = "img-secret-key-abc123"
-_KEYS = "sora-key-1,sora-key-2"
+_KEYS = "video-key-1,video-key-2"
 
 
 # --- round-trip + decrypt, both backends -------------------------------------------- #
@@ -69,22 +69,22 @@ def test_image_config_round_trips_and_decrypts(label, store):
 @_ID
 def test_video_config_round_trips_as_a_pool(label, store):
     """A video connection may hold several endpoints/keys/models — the pool the
-    user asked for, aligned by index exactly like ``SoraSettings.pool()``."""
+    user asked for, aligned by index exactly like ``VideoSettings.pool()``."""
     store.init()
-    cfg = ProviderConfig(kind="video", created_by="me@x.com", name="My Sora")
+    cfg = ProviderConfig(kind="video", created_by="me@x.com", name="My videos")
     cfg.set_config({"endpoints_csv": "https://a.openai.azure.com,https://b.openai.azure.com",
-                    "models_csv": "sora-2,sora-2", "api_version": "preview",
+                    "models_csv": "Fal-MiniMax-H3-Max,Fal-MiniMax-H3-Max", "resolution": "480p",
                     "max_attempts": "2"})
     cfg = store.upsert_provider_config(cfg, secrets={"keys_csv": _KEYS})
 
-    sora = store.resolve_sora_settings(cfg.id)
-    assert isinstance(sora, SoraSettings)
-    assert sora.max_attempts == 2 and sora.api_version == "preview"
-    pool = sora.pool()
+    pool_settings = store.resolve_video_settings(cfg.id)
+    assert isinstance(pool_settings, VideoSettings)
+    assert pool_settings.max_attempts == 2 and pool_settings.resolution == "480P"
+    pool = pool_settings.pool()
     assert [r["endpoint"] for r in pool] == [
         "https://a.openai.azure.com", "https://b.openai.azure.com"]
-    assert [r["key"] for r in pool] == ["sora-key-1", "sora-key-2"]
-    assert sora.enabled
+    assert [r["key"] for r in pool] == ["video-key-1", "video-key-2"]
+    assert pool_settings.enabled
 
 
 @_ID
@@ -132,14 +132,14 @@ def test_list_provider_configs_filters_by_kind(label, store):
 def test_env_sentinels_resolve_to_deployment_settings(label, store):
     store.init()
     assert store.resolve_image_settings(ENV_IMAGE_ID) == config_module.settings.image
-    assert store.resolve_sora_settings(ENV_VIDEO_ID) == config_module.settings.sora
+    assert store.resolve_video_settings(ENV_VIDEO_ID) == config_module.settings.video
 
 
 @_ID
 def test_missing_or_disabled_resolves_to_none(label, store):
     store.init()
     assert store.resolve_image_settings("nope") is None
-    assert store.resolve_sora_settings("nope") is None
+    assert store.resolve_video_settings("nope") is None
     cfg = store.upsert_provider_config(
         ProviderConfig(kind="image", name="off", enabled=False),
         secrets={"api_key": "k"})
@@ -263,7 +263,7 @@ def test_settings_page_renders_image_and_video_managers(_owner_app):
     client = _owner_app(AuthSettings()).test_client()   # SSO off ⇒ local owner
     body = client.get("/settings").get_data(as_text=True)
     assert "Image connections" in body
-    assert "Video (Sora) connections" in body
+    assert "Video connections" in body
     # The instruction form offers the two pickers.
     form = client.get("/instructions/new").get_data(as_text=True)
     assert 'name="image_config_id"' in form
@@ -277,20 +277,20 @@ def test_admin_summary_lists_provider_connections(_owner_app):
     assert "Image &amp; video connections" in body
 
 
-def test_sora_config_follows_the_active_contextvar():
-    """The per-run Sora pool is read from the ContextVar; resetting the token
+def test_video_config_follows_the_active_contextvar():
+    """The per-run video pool is read from the ContextVar; resetting the token
     restores the deployment default — this is the per-run isolation the scheduler
     relies on."""
-    from aismm.tools import sora_config
+    from aismm.tools import video_config
 
-    pool = SoraSettings(endpoints=["https://x.openai.azure.com"], keys=["k"],
-                        models=["sora-2"])
-    token = sora_config._ACTIVE.set(pool)
+    pool = VideoSettings(endpoints=["https://x.openai.azure.com"], keys=["k"],
+                        models=["Fal-MiniMax-H3-Max"])
+    token = video_config._ACTIVE.set(pool)
     try:
-        assert [r["endpoint"] for r in sora_config.pool()] == [
+        assert [r["endpoint"] for r in video_config.pool()] == [
             "https://x.openai.azure.com"]
-        assert sora_config.enabled()
+        assert video_config.enabled()
     finally:
-        sora_config._ACTIVE.reset(token)
-    # After reset the active pool falls back to settings.sora (unconfigured here).
-    assert sora_config._ACTIVE.get() is None
+        video_config._ACTIVE.reset(token)
+    # After reset the active pool falls back to settings.video (unconfigured here).
+    assert video_config._ACTIVE.get() is None

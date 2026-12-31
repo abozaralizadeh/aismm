@@ -25,7 +25,7 @@ from ..models import (
     StagedPost, StagedStatus, UserProfile, Workspace, WorkspaceMember,
 )
 from .base import (
-    Store, build_git_settings, build_image_settings, build_llm_settings, build_sora_settings,
+    Store, build_git_settings, build_image_settings, build_llm_settings, build_video_settings,
 )
 
 
@@ -281,16 +281,16 @@ class LocalStore(Store):
         secrets = self._decrypt_provider_secrets(cfg)
         return build_git_settings(cfg, token=secrets.get("token", ""))
 
-    def resolve_sora_settings(self, config_id):
+    def resolve_video_settings(self, config_id):
         cfg = self.get_provider_config(config_id)
         if cfg is None:
-            return settings.sora if config_id == ENV_VIDEO_ID else None
+            return settings.video if config_id == ENV_VIDEO_ID else None
         if not cfg.enabled:
             return None
         if cfg.is_env:
-            return settings.sora
+            return settings.video
         secrets = self._decrypt_provider_secrets(cfg)
-        return build_sora_settings(cfg, keys=secrets.get("keys_csv", ""))
+        return build_video_settings(cfg, keys=secrets.get("keys_csv", ""))
 
     # --- user profiles ------------------------------------------------------ #
     def record_login(self, email, display_name=""):

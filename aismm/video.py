@@ -1,4 +1,4 @@
-"""ffmpeg helpers for stitching Sora clips into one video.
+"""ffmpeg helpers for stitching generated clips into one video.
 
 Ported from ``SandBox/GenBox/newsvideo/mux.py`` and generalised: the target size
 is a parameter rather than a module constant, so one deployment can produce
@@ -12,9 +12,9 @@ Two details that are not optional:
 
 * **Every clip is re-encoded to identical parameters before concatenation.** The
   concat demuxer stream-copies, so mismatched fps / sample rate / channel layout
-  produces a file that plays only the first clip, or plays with no audio. Sora
-  clips are consistent today, but a clip saved from the web (``save_media``) is
-  not.
+  produces a file that plays only the first clip, or plays with no audio. The
+  model's clips are consistent today, but a clip saved from the web
+  (``save_media``) is not.
 * **A clip with no audio track gets silence.** Concatenating a silent clip with a
   clip that has audio drops the audio stream entirely for the rest of the video.
 """
@@ -29,7 +29,7 @@ import tempfile
 logger = logging.getLogger("aismm.video")
 
 # Uniform encode parameters so the concat demuxer can stream-copy.
-FPS = 30
+FPS = 24                          # the video model's own rate; 30 would repeat frames
 SAMPLE_RATE = "44100"
 CHANNELS = "2"
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)")
@@ -83,30 +83,53 @@ def duration_seconds(clip_bytes: bytes) -> float:
     return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
 
-def extract_last_frame(clip_bytes: bytes, size: str) -> bytes:
-    """The clip's final frame as PNG bytes, scaled to exactly ``size``.
-
-    This is what makes the next clip start where this one ended. Sora requires an
-    ``input_reference`` matching the requested ``size``, so the scale is not
-    cosmetic — a mismatch is rejected.
-    """
-    width, height = (int(part) for part in size.split("x"))
+def _from_clip(clip_bytes: bytes, suffix: str, *args: str, before: tuple[str, ...] = ()) -> bytes:
+    """Run ffmpeg over a clip held in memory and return the file it wrote."""
     with tempfile.TemporaryDirectory() as directory:
         source = os.path.join(directory, "in.mp4")
-        output = os.path.join(directory, "frame.png")
+        output = os.path.join(directory, f"out{suffix}")
         with open(source, "wb") as handle:
             handle.write(clip_bytes)
-        # Seek to the last second, then take one frame.
-        _run([ffmpeg_exe(), "-y", "-sseof", "-1", "-i", source,
-              "-frames:v", "1", "-vf", f"scale={width}:{height}", output])
+        _run([ffmpeg_exe(), "-y", *before, "-i", source, *args, output])
         with open(output, "rb") as handle:
             return handle.read()
+
+
+def frame_size(clip_bytes: bytes) -> str:
+    """The clip's picture size as "WxH", or "" when ffmpeg can't tell."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "probe.mp4")
+        with open(path, "wb") as handle:
+            handle.write(clip_bytes)
+        match = re.search(rb"Video:.*?\b(\d{2,5}x\d{2,5})\b", _probe(path))
+    return match.group(1).decode() if match else ""
+
+
+def extract_last_frame(clip_bytes: bytes) -> bytes:
+    """The clip's FINAL frame as JPEG: what the next clip starts on when it continues.
+
+    Decodes the last half second and keeps overwriting one file, so it ends on the real
+    last frame. Seeking to "one second before the end" and taking a frame, as this did
+    before, made the next clip replay that second.
+    """
+    return _from_clip(clip_bytes, ".jpg", "-update", "1", "-q:v", "2", before=("-sseof", "-0.5"))
+
+
+def extract_still(clip_bytes: bytes, at_seconds: float) -> bytes:
+    """One frame of the clip as JPEG, to show a later clip what this one looks like."""
+    return _from_clip(clip_bytes, ".jpg", "-frames:v", "1", "-q:v", "2",
+                      before=("-ss", f"{max(at_seconds, 0):.2f}"))
+
+
+def extract_voice(clip_bytes: bytes, seconds: float) -> bytes:
+    """The first ``seconds`` of the clip's sound as MP3, as a sample of who speaks in it."""
+    return _from_clip(clip_bytes, ".mp3", "-t", f"{seconds:.2f}", "-vn", "-b:a", "128k")
 
 
 def _normalize(source: str, destination: str, size: str) -> None:
     """Re-encode one clip to uniform H.264/AAC at ``size``, adding silence if mute.
 
-    Two things beyond the re-encode, both about clips that did not come from Sora
+    Two things beyond the re-encode, both about clips the model did not make
     (anything ``save_media`` pulled off the web or a phone):
 
     **Rotation is baked in, and the flag is cleared.** A portrait video shot on a
@@ -147,7 +170,7 @@ def _normalize(source: str, destination: str, size: str) -> None:
 def ensure_faststart(mp4_bytes: bytes) -> bytes:
     """Move the MP4 ``moov`` atom to the front for progressive playback.
 
-    A freshly-encoded MP4 (Sora's output, and ffmpeg's default) puts ``moov``
+    A freshly-encoded MP4 (the video model's output, and ffmpeg's default) puts ``moov``
     *after* ``mdat``, so a browser must fetch the end of the file before it can
     play — over HTTP range requests that shows up as a ``<video>`` that starts,
     buffers, then stalls or stops part-way while the player keeps seeking back

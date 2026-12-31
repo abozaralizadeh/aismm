@@ -1,7 +1,7 @@
 /* Repeatable field rows: one thing per row, one input per value.
  *
  * Replaces the textareas that asked an operator to learn a grammar before they
- * could type two values — X communities as `ID = Name`, one per line; the Sora
+ * could type two values — X communities as `ID = Name`, one per line; the video
  * pool as three comma-separated lists that had to line up by position — with a
  * row of plain inputs, a + to add another and an × to drop one.
  *

@@ -107,7 +107,7 @@ def test_save_media_refuses_a_private_url(monkeypatch, tmp_path):
 # --- availability ----------------------------------------------------------------- #
 
 def test_tools_disable_themselves_without_playwright(monkeypatch):
-    """Same convention as Sora: an unconfigured capability yields no tool."""
+    """Same convention as video: an unconfigured capability yields no tool."""
     monkeypatch.setattr(browse_tool, "playwright_available", lambda: False)
     assert browse_tool._make_browse_page({}) is None
     assert browse_tool._make_save_media({}) is None
