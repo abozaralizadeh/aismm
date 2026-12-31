@@ -13,10 +13,18 @@ The rules here were measured on Fal MiniMax H3 Max (2026-12-31), not copied from
   They come out word for word, in the right mouth, in Persian and Italian too. Plain
   double quotes are the model's notation for text ON SCREEN, so quoted speech is turned
   into a tagged line before it is sent.
-* **Spare room after a line gets filled with invented speech** ("Went red-east in the
-  bloat words"). Saying that nobody speaks after the written lines stopped it in every
-  re-test. This is about WORDS only: what the clip sounds like otherwise (music, effects)
-  is the brief's decision, so nothing here adds music or rules it out.
+* **The prompt has the model's OWN fields**, from MiniMax's prompt guide (their repository,
+  ``h3-prompt-writing``): ``integrated_multimodal_description`` / ``overall_soundscape`` /
+  ``non_diegetic_music``, or the six-section form when pictures or voices are attached. We
+  used to send a paragraph of rules of our own. MiniMax calls the rewriting into this form
+  "critical to the quality", and we have the provider's rewriter switched off.
+* **``<d>`` is a special TOKEN that starts speech, never a word to write about.** Our rules
+  said "the ones inside the <d> tags", so every clip with a line opened speech twice and
+  closed it once, and two live reels had invented words in them (2026-12-31). ``check_tokens``
+  makes that impossible.
+* **Silence is described, not forbidden**: closed lips after the last word (their guide's own
+  wording) and always a soundscape, because an empty one gets filled with mumbling. This is
+  about WORDS only: music is the brief's decision, so nothing here adds it or rules it out.
 * **Pictures are named by number and given a job.** "Image 1 is a still from an earlier
   clip: keep the character, not the framing or the place" kept a character identical in a
   new place at another time of day.
@@ -50,11 +58,12 @@ _WRITTEN = re.compile(r"(?i)\b(sign|label|poster|page|screen|title[ds]?|written|
 
 NO_TEXT = "No on-screen text, captions, subtitles, logos or watermarks."
 ONE_SHOT = "One continuous shot, no cuts."
-ONLY_THESE_WORDS = (
-    "The only words spoken are the ones inside the <d> tags, once each, by the speaker named "
-    "there. After them nobody speaks: no extra words, no murmuring.")
-NOBODY_SPEAKS = ("Nobody speaks in this clip: no voices, no murmuring, and nobody moves their lips "
-                 "as if talking.")
+LIPS_CLOSED = "Everyone's lips remain completely closed from the first frame to the last."
+AFTER_THE_LINE = ("After these words everyone's lips close and stay closed, and only the sounds of "
+                  "the place remain.")
+AFTER_A_VOICEOVER = "while the lips of everyone on screen remain completely closed."
+PLAIN_SOUND = ("The natural sounds of this place and of the actions shown, steady from the first "
+               "second to the last.")
 CAST_CONTRACT = (
     "The characters never change: same design, face, proportions, clothes, colours and art "
     "style in every clip of this video. The place, the time of day, the light and the "
@@ -124,16 +133,72 @@ _FASTEST_WORDS_PER_SECOND = 3.0
 _TALKING = re.compile(
     r"\b(?:explain(?:s|ing)?|talk(?:s|ing)?|speak(?:s|ing)?|chat(?:s|ting)?|narrat(?:es?|or|ing|ion)|"
     r"discuss(?:es|ing)?|convers(?:es?|ing|ations?)|whisper(?:s|ing)?|voice-?overs?|"
-    r"phone calls?|on the phone|answers? (?:the|a|her|his|their) (?:phone|call))\b", re.I)
+    r"sings?|singing|choir|shout(?:s|ing)?|phone calls?|on the phone|answers? (?:the|a|her|his|their) (?:phone|call))\b", re.I)
 # "nobody speaks", "without talking": the same words, saying the opposite.
 _NOT_TALKING = re.compile(r"\b(?:no|not|never|without|nobody|none|neither|nor|\w+n[’']t)\b[^.;,:\n]*", re.I)
+
+
+_BIRDS = re.compile(r"\bbirds?\W+(?:\w+\W+){0,2}?(?:sing\w*|chorus)|\bsinging birds?\b", re.I)
+# Voices as a background sound come out as made-up speech in front.
+_BACKGROUND_VOICES = re.compile(r"\b(?:voices?|chatter|announcements?|loudspeakers?|television|tv|"
+                                r"radio)\b", re.I)
+
+# "Sound: ...", "Heard: ..." and "Music: ..." paragraphs, wherever the agent put them.
+_LABEL = re.compile(
+    r"(?:^|(?<=[.!?>])\s+|\n)\s*(?:(?P<sound>overall_soundscape|soundscape|ambient sounds?|sounds? heard|"
+    r"sound effects|sounds?|heard|hear|audio)|(?P<music>non_diegetic_music|background music|music|"
+    r"score|soundtrack))\s*:\s*", re.I)
+
+
+def split_sound(scene: str) -> tuple[str, str, str]:
+    """``(what is seen and said, what is heard, the music)``; "" for what is not there."""
+    body, heard, music, at = [], [], [], 0
+    for label in _LABEL.finditer(scene or ""):
+        if label.start() < at:
+            continue
+        rest = scene[label.end():]
+        stop = min((m.start() for m in (_LABEL.search(rest), _CUT.search(rest)) if m),
+                   default=len(rest))
+        if _TAG.search(rest[:stop]) or not rest[:stop].strip():
+            continue                             # a line in it: that is not a sound
+        body.append(scene[at:label.start()])
+        (heard if label.group("sound") else music).append(rest[:stop].strip())
+        at = label.end() + stop
+    body.append(scene[at:])
+    return (" ".join(b.strip() for b in body if b.strip()), " ".join(heard), " ".join(music))
+
+
+def close_mouths(body: str) -> str:
+    """Say what the mouths do when nobody talks, the way the model's guide does it."""
+    lines = list(_TAG.finditer(body))
+    if not lines:
+        return f"{body} {LIPS_CLOSED}"
+    out, at = [], 0
+    for i, line in enumerate(lines):
+        before, after = body[at:line.start()], body[line.end():]
+        out += [before, line.group(0)]
+        at = line.end() + len(after) - len(after.lstrip(" .,;"))
+        told = "lips" in after[:90].lower()
+        if re.search(r"(?i)voice-?over|off-?screen|narrat", before) and not told:
+            out.append(f" {AFTER_A_VOICEOVER}")
+        if i == len(lines) - 1:
+            out.append(f" {AFTER_THE_LINE}")
+        out.append(" ")
+    return "".join(out + [body[at:]]).strip()
+
+
+def check_tokens(prompt: str) -> str:
+    """The prompt, with every speech token paired. A loose one makes the model talk."""
+    parts = re.split(r"(<d>(?:(?!</?d>).)*</d>)", prompt, flags=re.I | re.S)
+    return "".join(part if i % 2 else re.sub(r"(?i)</?d>", "", part)
+                   for i, part in enumerate(parts))
 
 
 def talking_without_words(scene: str) -> str:
     """The word that has somebody talking in a scene with no line, or ""."""
     if _TAG.search(tag_lines(scene)):
         return ""
-    found = _TALKING.search(_NOT_TALKING.sub(" ", scene or ""))
+    found = _TALKING.search(_BIRDS.sub(" ", _NOT_TALKING.sub(" ", scene or "")))
     return found.group(0) if found else ""
 
 
@@ -149,6 +214,10 @@ def speech_problem(scene: str, seconds: float) -> str:
                 f"invent them in no real language. Write the exact words in <d> tags, or show "
                 f"something done in silence: a look, a hand on a shoulder, someone listening to a "
                 f"sound")
+    ghosts = _BACKGROUND_VOICES.search(_NOT_TALKING.sub(" ", split_sound(scene)[1]))
+    if ghosts:
+        return (f"\"{ghosts.group(0)}\" in its sound would come out as made-up speech. Let the sound "
+                f"be things: rain, steps, dishes, traffic, a hum")
     lines = [" ".join(re.sub(r"\[[^\]]*\]", " ", line).split()).lower()
              for line in _TAG.findall(tag_lines(scene))]
     long = [line for line in lines if len(line.split()) > 3]     # "No, no!" may come back
@@ -161,39 +230,53 @@ def speech_problem(scene: str, seconds: float) -> str:
     return ""
 
 
+# "Clip 2, 13 seconds." at the start is a note to us, not something to film (or to read out).
+_CLIP_NUMBER = re.compile(r"^\s*(?:clip|scene)\s*\d+\s*[,.:]\s*(?:\d+\s*(?:s|seconds?)\s*[,.:]\s*)?", re.I)
+
+
 def build_clip_prompt(scene: str, style: str = "", *, total: int = 1,
                       pictures: list[str] | None = None, continues: bool = False,
                       opens_on_picture: bool = False) -> str:
-    """Style, what each picture is for, the rules, then the scene as written.
+    """The scene in the fields the model was trained on.
 
     ``pictures`` are the job descriptions of "Image 1", "Image 2", ... and "Audio 1", in
-    the order they are attached. The scene goes LAST and in its own words, because the agent may
-    end it with the model's own sound and music paragraphs, and a rule placed after those
-    would read as part of the music.
+    the order they are attached; with any of them the model expects its reference form.
     """
-    scene = mark_cuts(tag_lines(scene.strip()))
+    scene = _CLIP_NUMBER.sub("", mark_cuts(tag_lines(scene.strip())))
     style = tag_lines(style.strip())
-    parts = []
-    if style:
-        parts.append(f"STYLE: {style}")
-    if pictures:
-        parts.append("REFERENCES: " + " ".join(pictures))
-    if total > 1 and (style or pictures):
-        parts.append(CAST_CONTRACT)
+    body, sound, music = split_sound(scene)
+    cuts = _CUT.search(body) or _ASKS_FOR_CUT.search(_TAG.sub("", body))
+    body = re.sub(r"(?i)^\s*\[\s*shot\s*1\s*\]\s*", "", close_mouths(body))
+    opening = [] if cuts else [ONE_SHOT]
     if continues:
-        parts.append("The first frame given is the LAST frame of the previous clip. Carry on from "
-                     "it: this is the next moment, so do not restart or repeat the action.")
+        opening.append("It opens on the first frame given, the LAST frame of the previous clip, and "
+                       "carries on from it: the next moment, so do not restart or repeat the action.")
     elif opens_on_picture:
-        parts.append("The clip opens on the first frame given. Animate it as the scene says.")
-    cuts = _CUT.search(scene) or _ASKS_FOR_CUT.search(_TAG.sub("", scene))
-    rules = [] if cuts else [ONE_SHOT]
-    if _TAG.search(scene):
-        rules.append(ONLY_THESE_WORDS)
-    else:                   # whoever the style mentions: with no words written, nobody talks
-        rules.append(NOBODY_SPEAKS)
-    parts.append(" ".join([*rules, NO_TEXT]))
-    parts.append(f"SCENE: {scene}")
-    return "\n".join(parts)
+        opening.append("It opens on the first frame given and brings it to life.")
+    shot = " ".join(["[Shot 1]", *opening, NO_TEXT, body])
+    contract = CAST_CONTRACT if total > 1 and (style or pictures) else ""
+
+    if pictures:
+        voices = any(p.startswith("Audio") for p in pictures)
+        parts = [
+            "subject_definitions:\n" + "\n".join(pictures),
+            f"summary:\n[reference generation{' + audio reference' if voices else ''}] A new clip of "
+            f"the same film, with the characters of the reference pictures in a new scene.",
+            "retention_analysis:\n" + (contract or "The characters and the look are preserved; the "
+                                       "action is new."),
+            "detailed_description:\n" + (f"{style}\n" if style else "") + shot,
+        ]
+    else:
+        parts = [f"integrated_multimodal_description: {' '.join(filter(None, [style, contract]))} "
+                 f"{shot}".replace(":  ", ": ")]
+        if opens_on_picture or continues:
+            parts.insert(0, "For the target video, at 0.00 seconds into the target video, <Picture 1> "
+                            "(from [Shot 1]) is fully referenced.")
+    parts.append(f"overall_soundscape: {sound or PLAIN_SOUND}")
+    if music:
+        none = re.fullmatch(r"(?i)\W*(n/?a|none|no(?: background)? music)\W*", music)
+        parts.append(f"non_diegetic_music: {'N/A' if none else music}")
+    return check_tokens("\n\n".join(parts))
 
 
 # --- length ------------------------------------------------------------------------ #

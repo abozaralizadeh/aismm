@@ -50,13 +50,20 @@ def test_the_script_is_the_tagged_words_and_their_language():
     assert hearing.script_of("A quiet street.") == ("", "")
 
 
-def test_a_broken_recogniser_never_stops_a_video(monkeypatch):
+def test_a_clip_nobody_could_check_is_not_called_fine(monkeypatch):
     monkeypatch.setattr(hearing, "enabled", lambda: True)
 
-    def boom(*_a):
+    def boom(*_a, **_k):
         raise RuntimeError("no model")
     monkeypatch.setattr(hearing, "listen", boom)
-    assert hearing.problem_with("<d>[Italian] Ciao</d>", b"clip") == ""
+    assert hearing.problem_with("<d>[Italian] Ciao</d>", b"clip") == hearing.UNCHECKED
+    assert hearing.hush("A street.", b"clip") == b"clip"
+
+
+def test_an_unchecked_clip_is_not_paid_for_twice_and_not_published(film, monkeypatch):
+    monkeypatch.setattr(hearing, "problem_with", lambda scene, clip: hearing.UNCHECKED)
+    result = _make(["She walks."])
+    assert len(film.sent) == 1 and "Do NOT publish" in result["speech_warning"]
 
 
 LINE = "She (S1) says: <d>[Italian] {}</d>"
@@ -145,8 +152,14 @@ def test_talk_in_a_clip_without_a_line_is_a_problem(ears):
 
 
 def test_voices_the_scene_asks_for_are_left_alone(ears):
-    ears["is"] = TALK
-    assert hearing.problem_with("Children laugh in the distance.", b"clip") == ""
+    ears["is"] = hearing.Heard(stray=[(1.0, 3.0)])
+    laugh = "Children laugh in the distance."
+    assert hearing.problem_with(laugh, b"clip") == "" and hearing.hush(laugh, b"clip") == b"clip"
+    ears["is"] = TALK                                       # that is more than a laugh
+    assert hearing.problem_with(laugh, b"clip")
+    for cheerful in ("A cheerful woman walks.", "Birds sing.", "A crowd waits."):
+        ears["is"] = hearing.Heard(stray=[(1.0, 3.0)])
+        assert hearing.problem_with(cheerful, b"clip")
     assert hearing.problem_with("She sits, no laughing. Rain.", b"clip")
 
 
@@ -183,9 +196,39 @@ def test_a_clip_that_cannot_be_muted_is_reported(film, ears, monkeypatch):
     assert "Do NOT publish" in _make([SILENT])["speech_warning"]
 
 
-def test_a_line_is_never_muted(ears):
-    ears["is"] = TALK
-    assert hearing.hush(LINE.format("ciao"), b"clip") == b"clip"
+def test_only_the_invented_words_around_a_line_are_muted(ears, monkeypatch):
+    """The Sahar reel: the line, four seconds of nonsense, the rest of the line."""
+    muted = []
+    monkeypatch.setattr(video, "mute", lambda clip, spans: muted.append(spans) or b"muted")
+    said = "dedica dieci minuti mi raviavu tu coma di chiediti cosa fare".split()
+    ears["is"] = hearing.Heard(" ".join(said), [(9.0, 10.0)],
+                               [(i * 1.0, i + 0.9, w) for i, w in enumerate(said)])
+    scene = LINE.format("Dedica dieci minuti. Chiediti cosa fare.")
+    assert hearing.hush(scene, b"clip") == b"muted"
+    assert muted == [[(9.0, 10.0), (3.0, 7.9)]]
+    ears["is"] = hearing.Heard("dedica dieci minuti", [], [(0.0, 2.0, "Dedica dieci minuti.")])
+    assert hearing.hush(LINE.format("Dedica dieci minuti."), b"clip") == b"clip"
+
+
+def test_a_line_nobody_can_make_out_is_a_problem(ears):
+    """Low confidence used to count as "cannot tell", so pure babble passed."""
+    ears["is"] = hearing.Heard("", [(0.5, 4.0)])
+    assert "not one word" in hearing.problem_with(LINE.format("Ciao a tutti"), b"clip")
+    ears["is"] = hearing.Heard()
+    assert "not said at all" in hearing.problem_with(LINE.format("Ciao a tutti"), b"clip")
+
+
+def test_a_short_blip_in_a_silent_clip_is_muted_for_free(film, ears, monkeypatch):
+    ears["is"] = hearing.Heard(stray=[(0.0, 0.5)])
+    monkeypatch.setattr(video, "mute", lambda clip, spans: clip + b" muted")
+    _make([SILENT, SILENT])
+    assert len(film.sent) == 2, "no second render"
+
+
+def test_a_file_known_to_be_wrong_is_never_reused(film):
+    result = asyncio.run(sequence_tool.perform_create_sequence(
+        {"bad_speech": {"/a/bad.mp4"}}, ["She walks."], rendered_asset_paths=["/a/bad.mp4"]))
+    assert len(film.sent) == 1 and result["clips"][0]["how"] != "reused"
 
 
 @pytest.mark.parametrize("scene", [

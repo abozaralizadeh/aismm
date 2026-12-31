@@ -101,7 +101,7 @@ def _from_clip(clip_bytes: bytes, suffix: str, *args: str, before: tuple[str, ..
 
 def mute(clip_bytes: bytes, spans: list[tuple[float, float]]) -> bytes:
     """The clip with its sound off during ``spans`` (seconds). The picture is not touched."""
-    during = "+".join(f"between(t,{max(a - 0.15, 0):.2f},{b + 0.15:.2f})" for a, b in spans)
+    during = "+".join(f"between(t,{max(a - 0.08, 0):.2f},{b + 0.08:.2f})" for a, b in spans)
     return _from_clip(clip_bytes, ".mp4", "-c:v", "copy", "-af", f"volume=enable='{during}':volume=0")
 
 

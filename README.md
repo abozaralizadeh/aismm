@@ -718,8 +718,9 @@ in any language. So after each clip with a line, speech recognition on your own 
 API) writes down what was said and compares it with the script. If there are words nobody wrote, or
 a big part of the line is missing, the clip is made once more, and that second try is paid for. If
 it's still wrong the app refuses to publish it. `VIDEO_SPEECH_CHECK=0` turns this off. Clips
-without a line are checked too: any talk in them is made up, so if the second try still talks, the
-sound is muted at that moment. A scene where somebody "explains" or "chats" without written words is
+without a line are checked too, where any talk is made up. If the second try is wrong as well, only
+the made-up words are muted and the clip is checked again. A clip that still fails, or that couldn't
+be checked, is never published by the agent. A scene where somebody "explains" or "chats" without written words is
 refused before it costs anything. A line
 written twice in one clip, or too long for it, is refused before anything is rendered.
 

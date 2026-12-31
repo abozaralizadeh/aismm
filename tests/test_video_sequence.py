@@ -5,6 +5,7 @@ cuts inside a clip, tagged lines, pictures with a job, and clips rendered in par
 what they depend on exists.
 """
 import asyncio
+import re
 import json
 
 import pytest
@@ -106,15 +107,77 @@ def test_a_cut_written_without_its_marker_is_marked_not_forbidden():
 
 
 def test_no_invented_words_after_a_line_and_none_in_a_silent_clip():
-    assert clip_prompt.ONLY_THESE_WORDS in build_clip_prompt(A)
-    assert clip_prompt.NOBODY_SPEAKS in build_clip_prompt("She walks.")
+    assert clip_prompt.AFTER_THE_LINE in build_clip_prompt(A)
+    assert clip_prompt.LIPS_CLOSED in build_clip_prompt("She walks.")
     # Whoever the style mentions: with no words written there is nothing to say.
-    assert clip_prompt.NOBODY_SPEAKS in build_clip_prompt("The bell rings.", "A warm narrator.")
+    assert clip_prompt.LIPS_CLOSED in build_clip_prompt("The bell rings.", "A warm narrator.")
 
 
-def test_the_scene_comes_last_so_its_sound_paragraphs_stay_last():
-    scene = A + "\n\nRain on glass.\n\nSoft piano."
-    assert build_clip_prompt(scene, "Film look.", total=3, pictures=["x"]).endswith(scene)
+# --- the model's own format (MiniMax's h3-prompt-writing guide) ------------------------ #
+
+VOICED = ("She walks. A calm narrator (S1) says in an off-screen voiceover: <d>[Italian] Ciao a "
+          "tutti.</d> Sound: rain on glass. Music: soft piano.")
+
+
+def fields(prompt):
+    return re.findall(r"(?m)^([a-z_]+):", prompt)
+
+
+def test_the_prompt_has_the_fields_the_model_was_trained_on():
+    assert fields(build_clip_prompt(VOICED, "Film look.")) == [
+        "integrated_multimodal_description", "overall_soundscape", "non_diegetic_music"]
+    assert fields(build_clip_prompt(VOICED, "Film look.", pictures=["Image 1 is a still."])) == [
+        "subject_definitions", "summary", "retention_analysis", "detailed_description",
+        "overall_soundscape", "non_diegetic_music"]
+
+
+def test_sound_and_music_go_in_their_own_fields():
+    prompt = build_clip_prompt(VOICED)
+    assert "\n\noverall_soundscape: rain on glass.\n\nnon_diegetic_music: soft piano." in prompt
+    assert "Sound:" not in prompt and "Music:" not in prompt
+    # A sound paragraph in the middle, before a cut, is found too; the shot after it stays.
+    body, sound, _ = clip_prompt.split_sound("She sits. Ambient sound: carts.\n[Shot 2] At 00:05.000, x")
+    assert body == "She sits. [Shot 2] At 00:05.000, x" and sound == "carts."
+
+
+def test_there_is_always_a_soundscape_and_music_only_when_the_scene_says_so():
+    """An empty soundscape gets filled with mumbling; music is the brief's decision."""
+    prompt = build_clip_prompt("She walks.")
+    assert "overall_soundscape: " + clip_prompt.PLAIN_SOUND in prompt
+    assert "music" not in prompt
+    assert "non_diegetic_music: N/A" in build_clip_prompt("She walks. Music: none.")
+
+
+@pytest.mark.parametrize("scene", [
+    A, VOICED, "She walks.", "She (S1) says: <d>[Italian] Uno.</d> He (S2) says: <d>[Italian] Due.</d>",
+    "He writes about <d> tags. She (S1) says: <d>[English] Hi.</d>", "Loose </d> end.",
+])
+@pytest.mark.parametrize("pictures", [None, ["Image 1 is a still.", "Audio 1 is a sample of S1."]])
+def test_speech_opens_once_per_line_and_always_closes(scene, pictures):
+    """<d> is the token that starts speech. Our own rules once contained a loose one."""
+    prompt = build_clip_prompt(scene, "Film look.", total=3, pictures=pictures)
+    opened = 0
+    for token in re.findall(r"</?d>", prompt):
+        opened += 1 if token == "<d>" else -1
+        assert opened in (0, 1)
+    assert opened == 0
+    assert prompt.count("<d>") == len(re.findall(r"<d>\[", scene))
+
+
+def test_mouths_close_after_the_last_word_and_never_open_under_a_voiceover():
+    prompt = build_clip_prompt(VOICED)
+    assert f"</d> {clip_prompt.AFTER_A_VOICEOVER} {clip_prompt.AFTER_THE_LINE}" in prompt
+    two = build_clip_prompt("She (S1) says: <d>[Italian] Uno.</d> He (S2) says: <d>[Italian] Due.</d>")
+    assert two.count(clip_prompt.AFTER_THE_LINE) == 1
+    assert two.index(clip_prompt.AFTER_THE_LINE) > two.index("Due.")
+
+
+@pytest.mark.parametrize("scene, bad", [
+    (A + " Sound: quiet voices of other people.", True), ("He cooks. Sound: a TV in the next room.", True),
+    ("He cooks. Sound: rain, no voices.", False), ("A garden. Sound: birds singing.", False),
+])
+def test_background_voices_are_refused(scene, bad):
+    assert bool(clip_prompt.speech_problem(scene, 12)) is bad
 
 
 def test_the_cast_is_pinned_and_the_place_is_free():
@@ -130,6 +193,14 @@ def test_cuts_after_the_end_are_found():
 
 # --- a whole sequence ----------------------------------------------------------------- #
 
+def scene_in(prompt):
+    """The scene as the test wrote it, without what the builder adds around it."""
+    text = prompt.split(clip_prompt.NO_TEXT + " ", 1)[1].split("\n\noverall_soundscape", 1)[0]
+    for added in (clip_prompt.LIPS_CLOSED, clip_prompt.AFTER_THE_LINE):
+        text = text.replace(added, "")
+    return text.strip()
+
+
 class Film:
     """A fake model: keeps each request by clip, in the order they were sent."""
 
@@ -144,10 +215,10 @@ class Film:
         self.running -= 1
         if self.refuse:
             self.refuse(request)
-        return f"clip:{request.prompt.rsplit('SCENE: ', 1)[1]}".encode(), {"endpoint": "https://e"}
+        return f"clip:{scene_in(request.prompt)}".encode(), {"endpoint": "https://e"}
 
     def of(self, words: str):
-        return [r for r in self.sent if words in r.prompt.rsplit("SCENE: ", 1)[1]]
+        return [r for r in self.sent if words in scene_in(r.prompt)]
 
 
 @pytest.fixture()

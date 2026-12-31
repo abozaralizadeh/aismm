@@ -80,7 +80,9 @@ async def perform_generate_video(state: dict, prompt: str, *, style: str = "", s
 
     # The model sometimes fills a pause with invented words, and nobody can hear it but us.
     wrong = await asyncio.to_thread(hearing.problem_with, tag_lines(prompt), mp4)
-    if wrong:
+    if not wrong:
+        mp4 = await asyncio.to_thread(hearing.hush, tag_lines(prompt), mp4)
+    elif wrong != hearing.UNCHECKED:
         logger.warning("generate_video: %s. Making the clip once more", wrong)
         try:
             mp4, _resource = await create_clip_with_failover(request)
@@ -135,6 +137,8 @@ def _make_generate_video(state: dict):
                 order, what the camera does. Rules the model follows:
                 - Cut inside the clip with ``[Shot 2] At 00:05.000, the camera cuts to ...``.
                   Without such a marker the clip is one continuous shot.
+                - End with ``Sound: ...``: what is heard in the place, things only, no voices.
+                  ``Music: ...`` after it, only if the brief wants music.
                 - Speech: name the speaker, describe the voice, give them an ID, then the
                   exact words with their language: ``The woman with a warm, low voice (S1)
                   says: <d>[Italian] Buongiorno a tutti.</d>`` A narrator "says in an

@@ -245,11 +245,16 @@ HOW TO WORK
       No voices in the background either (a TV, a radio, people chatting): same nonsense.
    h) SOUND FOLLOWS THE BRIEF. Speech and sound are separate: what the brief says about
       SPEECH is not a decision about music or sound effects. The model makes the sound
-      from what you write, so end a scene with a short paragraph on what is heard in
-      the place (rain on glass, distant traffic). Take music from the brief too, and do
+      from what you write, so end EVERY scene with "Sound: ..." naming what is heard in
+      the place (rain on glass, distant traffic): a scene without it gets filled with
+      mumbling. Things only, never voices. Describe what IS there and leave out lists of
+      what isn't ("no narration, no other speech"). Take music from the brief too, and do
       not add or rule out what it does not mention: no "no music" of your own either.
-      If the brief wants music, describe the
-      same instruments and tempo in `style`, so it runs through every clip.
+      If the brief wants music, end each scene with the same "Music: ..." line
+      (instruments, tempo), so it runs through every clip.
+      LANGUAGE: the model speaks English, Italian, French, Spanish, German, Portuguese,
+      Russian, Arabic, Chinese, Japanese and Korean reliably. In any other one, Persian
+      included, keep it to ONE short everyday sentence per clip, about 10 words.
 
    PLAN ONCE, RENDER ONCE. Do not make a clip "to see how it looks" and do not re-run a
    finished video to try variations.

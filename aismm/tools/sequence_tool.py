@@ -55,6 +55,7 @@ _MAX_CLIP_FAILURES = 3
 _PARALLEL = 5                       # clips rendering at once, whatever the pool's size
 _MAX_VOICES = 3                     # the model's limit per clip, 15 seconds in total
 _VOICE_BUDGET = 14.0
+_VOICE_SAMPLE = 4.0                 # users of the model report mumbling with longer ones
 
 CAST_ROLE = ("Image {n} is a character reference: keep the design, face, clothes and colours of "
              "the characters exactly as in it. It is not a scene: do not show the picture "
@@ -172,7 +173,7 @@ class _Sequence:
                 clip = self.clips[source]
                 if clip is None:
                     continue
-                length = min(_VOICE_BUDGET / len(wanted), 8.0, self.lengths[source])
+                length = min(_VOICE_BUDGET / len(wanted), _VOICE_SAMPLE, self.lengths[source])
                 if length < 2:
                     continue
                 try:
@@ -224,6 +225,9 @@ class _Sequence:
         scene = self.scenes[index]
         wrong = await asyncio.to_thread(hearing.problem_with, scene, clip)
         if not wrong:
+            return await asyncio.to_thread(hearing.hush, scene, clip), how
+        if wrong == hearing.UNCHECKED:           # a new one could not be checked either
+            self.bad_speech[index] = wrong
             return clip, how
         logger.warning("Clip %d/%d: %s. Making it once more", index + 1, len(self.scenes), wrong)
         try:
@@ -357,6 +361,8 @@ async def perform_create_sequence(
                      (on_reference_refused or "ask").strip().lower())
     reused = _per_clip(rendered_asset_paths, count)
     for i, path in enumerate(reused):
+        if path in state.get("bad_speech", ()):
+            reused[i] = path = ""                # known to say wrong words: make it again
         if path:
             try:
                 film.clips[i] = await asyncio.to_thread(read_bytes, path)
@@ -513,6 +519,8 @@ def _make_create_sequence(state: dict):
                 - Several shots in one clip: ``[Shot 2] At 00:05.000, the camera cuts to a
                   close-up of ...``. Times count from the start of THAT clip. Each cut must
                   show something new. Without a marker the clip is one continuous shot.
+                - End with ``Sound: ...``: what is heard in the place, things only, no voices.
+                  ``Music: ...`` after it, only if the brief wants music.
                 - Speech: ``The boy with a bright, childlike voice (S1) says: <d>[Persian]
                   the exact words</d>``. Keep one ID per character through the WHOLE video:
                   that is what keeps the voice the same. Write each line ONCE, in the shot

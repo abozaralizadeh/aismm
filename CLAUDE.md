@@ -967,16 +967,19 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
 - **Voices are kept by ID.** A speaker written `(S1)` in every scene sounds the same: the first clip
   where only they talk goes to later clips as an audio sample. Measured median pitch: 168 Hz
   original, 180 with the sample, 208 to 211 without. A clip with two speakers is never a sample.
-- **What goes in a clip's prompt is in one file** ([tools/clip_prompt.py](aismm/tools/clip_prompt.py)),
-  and each rule there comes from a test render. `[Shot 2] At 00:05.000, the camera cuts to ...` cuts
-  on that frame, so cuts belong INSIDE long clips; no marker means we add "One continuous shot".
-  The agent often writes the cut without its marker ("At 00:06.000, cut to"), which put "no cuts"
-  next to a scene asking for one, so `mark_cuts` adds it.
-  Lines are `<d>[Language] words</d>`, because plain double quotes mean on-screen text to this model;
-  `tag_lines` converts quoted speech but leaves a sign reading "OPEN" alone. With room left after a
-  line the model invents words, hence `ONLY_THESE_WORDS`; it is about words only, never music. Every
-  picture is named by number and given a job. The scene goes LAST and untouched, since the agent may
-  end it with sound and music paragraphs.
+- **A clip's prompt has the MODEL'S OWN format** ([tools/clip_prompt.py](aismm/tools/clip_prompt.py)),
+  from MiniMax's guide (`h3-prompt-writing` in their GitHub repo): `integrated_multimodal_description`
+  / `overall_soundscape` / `non_diegetic_music`, or the six-section reference form when pictures or
+  voices go along. We sent a paragraph of our own rules until 2026-12-31, with the provider's rewriter
+  off, and MiniMax calls that rewriting "critical". Lines are `<d>[Language] words</d>`.
+  **`<d>` is a special TOKEN in the tokenizer that starts speech. Never write it in prose.** Our rule
+  "the only words spoken are the ones inside the <d> tags" opened speech twice and closed it once in
+  EVERY clip with a line, in both reels that babbled. `check_tokens` drops loose ones, and a test
+  counts them. `[Shot 2] At 00:05.000, the camera cuts to ...` cuts on that frame; `mark_cuts` adds
+  a missing marker. `split_sound` moves "Sound:" / "Music:" paragraphs into their fields; a missing
+  soundscape gets `PLAIN_SOUND` (users report mumbling without one), a missing music field stays out,
+  since music is the brief's decision. `close_mouths` says when lips close (their wording), instead of
+  forbidding speech. Speech is "stable" in 11 languages and PERSIAN IS NOT ONE: one short sentence.
 - **The model invents speech, so every clip is LISTENED to** ([hearing.py](aismm/hearing.py)). The
   first live reel (2026-12-31) said its Italian line with 4 seconds of nonsense in the middle, in 2
   clips of 3, and was published: the agent cannot hear. Now faster-whisper (`small`, CPU, int8, own
@@ -985,21 +988,26 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   words, since mishearing is normal. Measured on 15 real clips in 3 languages: 3 bad caught, 12
   good passed. A bad clip is made ONCE more, without the voice sample (every clip that babbled had
   one); still bad gives `wrong_words` + `speech_warning`, and it is left out of
-  `rendered_asset_paths`. No package, no model, or a crash counts as fine: a net must not stop a
-  video. `VIDEO_SPEECH_CHECK=0` turns it off, and tests pin it off.
+  `rendered_asset_paths`. **It fails closed** (the user: "fix the code so it never happens again"):
+  no package, no model or a crash is `UNCHECKED`, not rendered again, and not published. Nothing
+  understood used to count as "cannot tell" and let pure babble through; now it is a problem.
+  `VIDEO_SPEECH_CHECK=0` turns it off, and tests pin it off.
 - **A clip with NO line is where it babbles most** (Audiology reel, 2026-12-31, the run after the
   check went live: clips 2 and 3, "explains with a gentle hand gesture. No dialogue"). The first
   check skipped clips without a line. "Nobody speaks in this clip" WAS in the prompt and lost
-  against "explains". Three guards now, none of them the model's goodwill: (1)
+  against "explains". Guards that don't need the model's goodwill: (1)
   `clip_prompt.talking_without_words` refuses a talking verb or a narrator without `<d>` words before
   anything is paid for (3 of 4 rehearsals wrote one, and rewrote it well); (2) Silero VAD (inside
   faster-whisper) finds talk no recognised word covers (`Heard.stray`): 1s or more is a problem,
-  with a line or without; good clips had 0.2 at most, bad ones 1.4 up. Scenes asking for laughing,
-  singing or crowds are left alone; (3) a wordless clip that talks twice is muted during the talk
-  (`hearing.hush`). A clip WITH a line is never muted, and the `publish` tool refuses its file
-  (`state["bad_speech"]`). A narrator only mentioned in the style no longer counts as speech.
+  with a line or without; good clips had 0.2 at most, bad ones 1.4 up. A scene that asks for
+  laughing gets 2.5s; (3) what is still wrong after the second render is muted by `hearing.hush`: all
+  talk in a wordless clip, only the invented words (by their timestamps) around a line. The result
+  is checked AGAIN, and the `publish` tool refuses the file if it still fails
+  (`state["bad_speech"]`). On the 5 real bad clips this saved every one with its line intact. Forum
+  users get babble with perfect prompts too, so the format makes it rare and this keeps it offline. A narrator only mentioned in the style no longer counts as speech.
 - **A voice sample is SPEECH, ending at a pause** (`video.extract_voice` / `speech_window`). It was
-  the first 8 seconds of the clip: 3.6s of rain and a sentence cut in half, in that same reel.
+  the first 8 seconds of the clip: 3.6s of rain and a sentence cut in half, in that same reel. At
+  most 4 seconds: longer ones are reported to cause mumbling at the start.
 - **Lines are checked before rendering** (`clip_prompt.speech_problem`): one written again in each
   shot (a rehearsal did it) would be said each time, and more than 3 words a second cannot fit. A
   bare `S1` gets its brackets in `tag_lines`, or the narrator is nobody and each clip gets a new voice.

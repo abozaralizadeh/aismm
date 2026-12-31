@@ -15,12 +15,15 @@ nothing is meant to be said there, a second bad one is simply muted while they t
 
 It judges only what it can judge. Small mishearings are normal ("nufar" for "nufār"), so
 the question is never "is every word right" but "are there words nobody wrote" and "is a
-good part of the line missing". Anything unclear counts as fine: a second render costs money.
+good part of the line missing".
+
+It fails CLOSED. A clip that could not be checked, or that still says something else after a
+second render, is not published: the ``publish`` tool refuses its file. Before that,
+``hush`` mutes the invented part when the written line is there in full.
 """
 from __future__ import annotations
 
 import difflib
-import importlib.util
 import json
 import logging
 import os
@@ -54,19 +57,24 @@ _MISSING_SHARE = 0.4
 # Seconds of talk that nobody wrote. On 18 real clips the good ones had 0.2 at most and the
 # bad ones 1.4 or more.
 _STRAY_SECONDS = 1.0
-# Scenes that ask for voices without words. Those are heard as talk and must be left alone.
-_VOICES_WANTED = re.compile(r"(?i)\b(sings?|singing|songs?|choir|chorus|humming|crowds?|laugh\w*|"
-                            r"giggl\w*|cheer\w*|chuckl\w*|cooing|crying|cries|sobs?|sobbing|"
-                            r"screams?|shouts?|announcements?|loudspeaker)\b")
+# Shorter talk than this in a clip with no line is not worth a second render: it is muted.
+_BLIP_SECONDS = 0.3
+# Scenes that ask for voices without words. Those are heard as talk, so they get more room.
+_LAUGHTER_SECONDS = 2.5
+UNCHECKED = "nobody could check what it says, because the speech recognition did not work"
+_VOICES_WANTED = re.compile(r"(?i)\b(laugh\w*|giggl\w*|cheers?|cheering|chuckl\w*|coos|cooing|"
+                            r"crying|sobs?|sobbing|screams?|humming|hums a)\b")
 _RULED_OUT = re.compile(r"(?i)\b(no|not|never|without|nobody)\b[^.;,\n]*")
 
 
 @dataclass
 class Heard:
-    """What is in a clip: the ``words`` that could be made out, and the talk (``stray``, in
-    ``(start, end)`` seconds) that no words were found for."""
+    """What is in a clip: the ``words`` that could be made out, the talk (``stray``, in
+    ``(start, end)`` seconds) that no words were found for, and when each word is said
+    (``timed``: ``(start, end, word)``)."""
     words: str = ""
     stray: list[tuple[float, float]] = field(default_factory=list)
+    timed: list[tuple[float, float, str]] = field(default_factory=list)
 
     @property
     def stray_seconds(self) -> float:
@@ -76,7 +84,7 @@ class Heard:
 def enabled() -> bool:
     from .config import settings
 
-    return settings.video_speech_check and importlib.util.find_spec("faster_whisper") is not None
+    return settings.video_speech_check
 
 
 def script_of(scene: str) -> tuple[str, str]:
@@ -93,9 +101,8 @@ def _words(text: str) -> list[str]:
     return re.findall(r"\w+", re.sub(r"['’]", " ", text))
 
 
-def compare(written: str, heard: str) -> dict:
-    """What was said that nobody wrote (``extra``), and how much is missing (``missing``)."""
-    want, got = _words(written), _words(heard)
+def _differences(want: list[str], got: list[str]) -> tuple[list[tuple[int, int]], int]:
+    """``(which of the heard words nobody wrote, how many written ones are missing)``."""
     extra, missing = [], 0
     for kind, a1, a2, b1, b2 in difflib.SequenceMatcher(None, want, got, False).get_opcodes():
         if kind == "equal":
@@ -107,34 +114,52 @@ def compare(written: str, heard: str) -> dict:
             continue
         surplus = (b2 - b1) - (a2 - a1)
         if surplus >= _EXTRA_WORDS or (b2 - b1 >= 5 and meant):
-            extra.append(" ".join(got[b1:b2]))
+            extra.append((b1, b2))
         missing += max(a2 - a1 - (b2 - b1), 0)
-    return {"extra": extra, "missing": missing / len(want) if want else 0.0}
+    return extra, missing
+
+
+def compare(written: str, heard: str) -> dict:
+    """What was said that nobody wrote (``extra``), and how much is missing (``missing``)."""
+    want, got = _words(written), _words(heard)
+    extra, missing = _differences(want, got)
+    return {"extra": [" ".join(got[a:b]) for a, b in extra],
+            "missing": missing / len(want) if want else 0.0}
+
+
+def _listen(clip: bytes, language: str = "", words: bool = True) -> Heard | None:
+    """``listen``, tried twice. None when it does not work."""
+    for attempt in (1, 2):
+        try:
+            return listen(clip, language, words=words)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Could not listen to a clip (try %d of 2): %s", attempt, exc)
+    return None
+
+
+def _stray_limit(scene: str) -> float:
+    plain = _RULED_OUT.sub(" ", _LINE.sub(" ", scene or ""))
+    return _LAUGHTER_SECONDS if _VOICES_WANTED.search(plain) else _STRAY_SECONDS
 
 
 def problem_with(scene: str, clip: bytes) -> str:
     """What is wrong with the speech in ``clip``, in words, or "" when it is fine.
 
-    "" too when there is nothing to compare or the recogniser is not there or fails: this
-    is a safety net, and a broken net must not stop a video.
+    ``UNCHECKED`` when the recogniser does not work: not knowing is not "fine".
     """
-    written, language = script_of(scene)
     if not enabled():
         return ""
-    voices_wanted = _VOICES_WANTED.search(_RULED_OUT.sub(" ", _LINE.sub(" ", scene or "")))
-    if not written and voices_wanted:
-        return ""
-    try:
-        heard = listen(clip, language, words=bool(written))
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not listen to a clip, so its speech is unchecked: %s", exc)
-        return ""
-    stray = heard.stray_seconds >= _STRAY_SECONDS and not voices_wanted
+    written, language = script_of(scene)
+    heard = _listen(clip, language, words=bool(written))
+    if heard is None:
+        return UNCHECKED
+    stray = heard.stray_seconds >= _stray_limit(scene)
     if not written:
         return (f"somebody talks for {heard.stray_seconds:.1f} seconds although the scene has no "
                 f"line") if stray else ""
     if not heard.words:
-        return ""           # sung, whispered or buried in music: cannot tell
+        return ("somebody talks, but not one word of the line can be made out" if stray else
+                "the line is not said at all")
     verdict = compare(written, heard.words)
     if verdict["extra"]:
         return f"it says words nobody wrote: \"{' ... '.join(verdict['extra'])}\""
@@ -146,18 +171,31 @@ def problem_with(scene: str, clip: bytes) -> str:
 
 
 def hush(scene: str, clip: bytes) -> bytes:
-    """A clip that should have no speech, muted while somebody talks. Others come back as is.
+    """The clip with everything muted that nobody wrote. Unchanged when there is nothing.
 
-    The last resort, after a second render talked too: silence for a moment is better than
-    nonsense, and there is no line in it that could get lost.
+    For a clip with no line that is any talk. For one with a line it is the invented words
+    around it, found by the time they are said. Silence for a moment is better than
+    nonsense. The caller checks the result again, so a line that got hurt is noticed.
     """
-    if script_of(scene)[0]:
+    if not enabled():
+        return clip
+    written, language = script_of(scene)
+    heard = _listen(clip, language, words=bool(written))
+    if heard is None:
+        return clip
+    spans = [s for s in heard.stray if s[1] - s[0] >= _BLIP_SECONDS]
+    if written:
+        said = [(a, b, w) for a, b, text in heard.timed for w in _words(text)]
+        extra, _ = _differences(_words(written), [w for _, _, w in said])
+        spans += [(said[a][0], said[b - 1][1]) for a, b in extra]
+    elif _stray_limit(scene) == _LAUGHTER_SECONDS and heard.stray_seconds < _LAUGHTER_SECONDS:
+        return clip
+    if not spans:
         return clip
     from . import video
 
     try:
-        stray = listen(clip, words=False).stray
-        return video.mute(clip, stray) if stray else clip
+        return video.mute(clip, spans)
     except Exception as exc:  # noqa: BLE001 - the caller checks the result again
         logger.warning("Could not mute the talk in a clip: %s", exc)
         return clip
@@ -181,7 +219,7 @@ def listen(clip: bytes, language: str = "", words: bool = True) -> Heard:
     if done.returncode:
         raise RuntimeError(done.stderr.decode("utf-8", "replace").strip()[-300:])
     out = json.loads(done.stdout.decode("utf-8").strip().splitlines()[-1])
-    return Heard(out["words"], [tuple(span) for span in out["stray"]])
+    return Heard(out["words"], [tuple(s) for s in out["stray"]], [tuple(w) for w in out["timed"]])
 
 
 def without_words(talk: list[tuple[float, float]], words: list[tuple[float, float]],
@@ -213,7 +251,7 @@ def _worker(path: str, language: str, want_words: bool) -> dict:
                 threshold=0.5, min_speech_duration_ms=200, min_silence_duration_ms=300,
                 speech_pad_ms=0))]
     if not want_words:
-        return {"words": "", "stray": talk}
+        return {"words": "", "stray": talk, "timed": []}
     options = dict(device="cpu", compute_type="int8", cpu_threads=3)
     try:
         model = WhisperModel(MODEL, local_files_only=True, **options)   # no call home per clip
@@ -224,8 +262,10 @@ def _worker(path: str, language: str, want_words: bool) -> dict:
                                    condition_on_previous_text=False, word_timestamps=True)
     # Music and silence make it guess ("Thank you for watching!"), with low confidence.
     sure = [s for s in segments if s.no_speech_prob < 0.5 and s.avg_logprob > -0.9]
-    said = [(float(w.start), float(w.end)) for s in sure for w in s.words or []]
-    return {"words": " ".join(s.text.strip() for s in sure), "stray": without_words(talk, said)}
+    timed = [(round(float(w.start), 2), round(float(w.end), 2), w.word)
+             for s in sure for w in s.words or []]
+    return {"words": " ".join(s.text.strip() for s in sure), "timed": timed,
+            "stray": without_words(talk, [(a, b) for a, b, _ in timed])}
 
 
 if __name__ == "__main__":

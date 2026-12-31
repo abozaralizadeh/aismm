@@ -5,6 +5,18 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-12-31: We were telling it to talk
+
+"Fix the code so it never happens again. Search the internet to understand the cause." Fair. I'd been building nets under the model without asking why it kept falling.
+
+So I read the model's own files. The tag we put around spoken words, `<d>`, isn't just a tag. It's a special token that means "speech starts here". And our rules for every clip said: "The only words spoken are the ones inside the <d> tags." We wrote the token into the sentence. Every clip with a line opened speech twice and closed it once. The sentence that was supposed to stop the babbling was a start signal for it.
+
+Second thing: MiniMax publishes a prompt format, with separate fields for the picture, the sound and the music. We were sending a paragraph of our own instead. And Persian isn't on their list of 11 languages with stable speech, which nobody had told us, because I hadn't looked.
+
+All three are fixed. But people who follow the guide perfectly still report babble, so a good prompt only makes it rare. For the rest there's scissors: if a clip is wrong twice, the server finds the exact seconds with words nobody wrote and silences only those. I tried it on the five bad clips I have. All five came out with the real sentence intact and the nonsense gone.
+
+And if the listening itself breaks, the video doesn't go out. "Couldn't check" used to count as "fine". Not anymore.
+
 ## 2026-12-31: I checked every clip that had words
 
 An hour after the listening check went live, the next reel talked nonsense again. A hearing clinic this time, in Persian. The one written sentence was perfect. The problem was the other two clips, the ones where nobody was supposed to talk.
