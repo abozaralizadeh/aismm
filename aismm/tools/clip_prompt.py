@@ -31,12 +31,19 @@ from . import video_config
 
 _TAG = re.compile(r"<d>(.*?)</d>", re.I | re.S)
 _SPEAKER = re.compile(r"\((S\d{1,2})\)")
+# "always S1", without the brackets that make it an ID. Never inside a line.
+_BARE_SPEAKER = re.compile(r"(?<![\w(])(S\d{1,2})(?![\w)])")
 _CUT = re.compile(r"\[\s*shot\s*\d+\s*\]", re.I)
 _CUT_AT = re.compile(r"\[\s*shot\s*(\d+)\s*\]\s*at\s*(\d{1,2}):(\d{1,2}(?:\.\d+)?)", re.I)
 # The same cut written without its marker ("At 00:06.000, cut to ..."), as the agent often does.
 _BARE_CUT_AT = re.compile(r"\bat\s+(\d{1,2}:\d{1,2}(?:\.\d+)?)\s*,?\s*(?:(?:the\s+)?camera\s+|we\s+)?"
                           r"cuts?\s+to\b", re.I)
-_ASKS_FOR_CUT = re.compile(r"\bcuts?\s+(?:back\s+)?to\b", re.I)
+# Also without a time, and in the other languages scenes get written in: an Italian reel
+# asked for a "stacco" in every clip, was told "no cuts" beside it, and the camera slid off
+# her face and back instead.
+_ASKS_FOR_CUT = re.compile(r"\bcuts?\s+(?:back\s+)?to\b|\bstacc(?:o|hi|a)\b|\btaglio\s+su\b|"
+                           r"\bcoupe\s+(?:sur|vers|à)\b|\bcorte\s+(?:a|para)\b|"
+                           r"\b(?:schnitt|umschnitt)\s+auf\b|\bکات\b", re.I)
 _QUOTED_LINE = re.compile(r"[\"“”«„]([^\"“”«»„\n]{2,})[\"“”»]")
 # Quoted words that belong to an OBJECT in the picture are not a line.
 _WRITTEN = re.compile(r"(?i)\b(sign|label|poster|page|screen|title[ds]?|written|reads?|reading|"
@@ -55,9 +62,15 @@ CAST_CONTRACT = (
 
 
 def tag_lines(scene: str) -> str:
-    """Turn quoted speech into the model's ``<d>`` form, unless the scene already uses it."""
+    """Turn quoted speech into the model's ``<d>`` form, unless the scene already uses it.
+
+    Speaker IDs get their brackets here too: without them nobody was recognised as the
+    narrator, and every clip would have come back with a voice of its own.
+    """
     if _TAG.search(scene or ""):
-        return scene
+        parts = re.split(r"(<d>.*?</d>)", scene, flags=re.I | re.S)
+        return "".join(p if i % 2 else _BARE_SPEAKER.sub(r"(\1)", p)
+                       for i, p in enumerate(parts))
 
     def swap(match: re.Match) -> str:
         if _WRITTEN.search(scene[max(match.start() - 30, 0):match.start()]):
@@ -99,6 +112,28 @@ def late_cuts(scene: str, seconds: float) -> list[str]:
     return [f"[Shot {number}] at {minutes}:{rest}"
             for number, minutes, rest in _CUT_AT.findall(mark_cuts(scene))
             if int(minutes) * 60 + float(rest) >= seconds]
+
+
+# Faster than anybody in the test clips spoke, so only a line that cannot fit is refused.
+_FASTEST_WORDS_PER_SECOND = 3.0
+
+
+def speech_problem(scene: str, seconds: float) -> str:
+    """Why this clip's lines can not be said in it, or "". Asked BEFORE anything is paid for.
+
+    The case that made this: a voiceover written out again in full in each shot of the clip,
+    so the narrator had to say it three times in twelve seconds.
+    """
+    lines = [" ".join(re.sub(r"\[[^\]]*\]", " ", line).split()).lower()
+             for line in _TAG.findall(tag_lines(scene))]
+    long = [line for line in lines if len(line.split()) > 3]     # "No, no!" may come back
+    if len(set(long)) < len(long):
+        return ("the same line is written more than once, and it would be said every time. Write "
+                "it ONCE, in the shot where it starts: a voice runs on over the cuts by itself")
+    words = sum(len(line.split()) for line in lines)
+    if words / _FASTEST_WORDS_PER_SECOND > seconds:
+        return f"{words} words do not fit in {seconds:g} seconds; about two a second do"
+    return ""
 
 
 def build_clip_prompt(scene: str, style: str = "", *, total: int = 1,

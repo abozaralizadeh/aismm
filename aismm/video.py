@@ -20,7 +20,9 @@ Two details that are not optional:
 """
 from __future__ import annotations
 
+import array
 import logging
+import math
 import os
 import re
 import subprocess
@@ -32,6 +34,8 @@ logger = logging.getLogger("aismm.video")
 FPS = 24                          # the video model's own rate; 30 would repeat frames
 SAMPLE_RATE = "44100"
 CHANNELS = "2"
+VOICE_RATE = 16000
+VOICE_STEP = 0.05                 # seconds per loudness reading
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)")
 
 
@@ -121,9 +125,56 @@ def extract_still(clip_bytes: bytes, at_seconds: float) -> bytes:
                       before=("-ss", f"{max(at_seconds, 0):.2f}"))
 
 
+def decode_sound(source: str, output: str) -> None:
+    """The sound of a file as raw 16 kHz mono 16-bit samples, which need no library to read."""
+    _run([ffmpeg_exe(), "-y", "-i", source, "-vn", "-ac", "1", "-ar", str(VOICE_RATE),
+          "-f", "s16le", output])
+
+
+def speech_window(levels: list[float], longest: float) -> tuple[float, float]:
+    """``(start, end)`` in seconds of the stretch to use as a voice sample.
+
+    ``levels`` is the loudness of each ``VOICE_STEP`` of the clip, in dB. The stretch starts
+    where somebody starts talking and ends in a PAUSE, never in the middle of a word.
+    """
+    if not levels:
+        return 0.0, 0.0
+    # Against this clip's own loud parts: some clips are quiet all over.
+    floor = sorted(levels)[int(len(levels) * 0.95)] - 18
+    loud = [level > floor for level in levels]
+    start = next((i for i in range(len(loud)) if sum(loud[i:i + 5]) >= 4), 0)
+    last = min(len(loud), start + int(longest / VOICE_STEP))
+    end, pause = last, int(0.25 / VOICE_STEP)
+    for i in range(last, start + int(2 / VOICE_STEP), -1):
+        if loud[i - 1] and not any(loud[i:i + pause]):
+            end = i + 2                          # keep the end of the last sound
+            break
+    return max(start - 2, 0) * VOICE_STEP, min(end, len(loud)) * VOICE_STEP
+
+
 def extract_voice(clip_bytes: bytes, seconds: float) -> bytes:
-    """The first ``seconds`` of the clip's sound as MP3, as a sample of who speaks in it."""
-    return _from_clip(clip_bytes, ".mp3", "-t", f"{seconds:.2f}", "-vn", "-b:a", "128k")
+    """Up to ``seconds`` of the speech in a clip as MP3, as a sample of who speaks in it.
+
+    It used to be simply the first seconds. In a live reel that was 3.6 seconds of rain and
+    then a sentence cut in half, and both clips given that sample invented words in the
+    pauses of their own lines.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        source, raw = os.path.join(directory, "in.mp4"), os.path.join(directory, "in.raw")
+        with open(source, "wb") as handle:
+            handle.write(clip_bytes)
+        decode_sound(source, raw)
+        samples = array.array("h")
+        with open(raw, "rb") as handle:
+            samples.frombytes(handle.read())
+    size = int(VOICE_RATE * VOICE_STEP)
+    levels = [10 * math.log10(sum(s * s for s in samples[i:i + size]) / size + 1)
+              for i in range(0, len(samples) - size + 1, size)]
+    start, end = speech_window(levels, seconds)
+    if end - start < 2:                          # the model takes nothing shorter
+        start, end = 0.0, seconds
+    return _from_clip(clip_bytes, ".mp3", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}",
+                      "-vn", "-b:a", "128k")
 
 
 def _normalize(source: str, destination: str, size: str) -> None:

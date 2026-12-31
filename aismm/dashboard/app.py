@@ -47,7 +47,7 @@ from .metrics_display import format_metrics as _format_metrics
 from .platform_icons import icon as platform_icon
 from ..platforms.twitter import HOME_TIMELINE as TW_HOME_TIMELINE
 from ..platforms.twitter import community_ids as twitter_community_ids
-from .. import orchestrator, scheduler
+from .. import costs, orchestrator, scheduler
 from ..store import get_store
 
 logger = logging.getLogger("aismm.dashboard")
@@ -412,6 +412,11 @@ def create_app() -> Flask:
     def _format_metrics_global(metrics):
         """A run's counters as ordered ``{label, value}`` pills for the templates."""
         return _format_metrics(metrics or {})
+
+    @app.template_global("describe_cost")
+    def _describe_cost(cost):
+        """What a run spent, as a total and lines, or None when it was not recorded."""
+        return costs.describe(cost)
 
     @app.template_global("video_style_box")
     def _video_style_box(instruction):

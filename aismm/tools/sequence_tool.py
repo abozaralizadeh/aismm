@@ -32,12 +32,13 @@ import logging
 
 from agents import function_tool
 
-from .. import media, video
+from .. import hearing, media, video
 from ..assets import public_url, read_bytes, save_bytes
 from ..video_style import record_used_style, resolve_style, speech_check
 from . import video_config
 from .clip_prompt import (
-    build_clip_prompt, late_cuts, plan_clip_lengths, plan_segments, speakers, tag_lines,
+    build_clip_prompt, late_cuts, plan_clip_lengths, plan_segments, speakers, speech_problem,
+    tag_lines,
 )
 from .registry import register_tool
 from .video_client import ClipRefused, ClipRequest, create_clip_with_failover, load_picture
@@ -84,6 +85,7 @@ class _Sequence:
         self.refused_words = 0           # clips whose WORDING the model objected to
         self.refused_pictures: dict[int, str] = {}
         self.notes: list[str] = []
+        self.bad_speech: dict[int, str] = {}   # clips that say something else, twice
         self.done = [asyncio.Event() for _ in scenes]
         self.slots = asyncio.Semaphore(_PARALLEL)
         # A resource one clip proved dead is not asked again by the others.
@@ -121,7 +123,8 @@ class _Sequence:
                 self.anchors = stills
             return self.anchors
 
-    async def _request(self, index: int, *, own: bool = True, derived: bool = True) -> tuple:
+    async def _request(self, index: int, *, own: bool = True, derived: bool = True,
+                       voices: bool = True) -> tuple:
         """``(ClipRequest, how)`` for a clip, from what exists by now."""
         first_frame, continues, images, roles, how = None, False, [], [], []
         if self.continues[index] and derived and self.clips[index - 1] is not None:
@@ -152,8 +155,8 @@ class _Sequence:
                 attach(still, ANCHOR_ROLE)
             if self.anchors:
                 how.append("stills of clip 1")
-        voices = []
-        if derived:
+        samples = []
+        if derived and voices:
             wanted = self._voices_for(index)
             for who, source in wanted:
                 clip = self.clips[source]
@@ -163,17 +166,17 @@ class _Sequence:
                 if length < 2:
                     continue
                 try:
-                    voices.append(await asyncio.to_thread(video.extract_voice, clip, length))
+                    samples.append(await asyncio.to_thread(video.extract_voice, clip, length))
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("No voice sample from clip %d: %s", source + 1, exc)
                     continue
-                roles.append(VOICE_ROLE.format(n=len(voices), who=who))
+                roles.append(VOICE_ROLE.format(n=len(samples), who=who))
                 how.append(f"voice of {who}")
         prompt = build_clip_prompt(
             self.scenes[index], self.style, total=len(self.scenes), pictures=roles,
             continues=continues, opens_on_picture=first_frame is not None and not continues)
         return (ClipRequest(prompt, self.lengths[index], self.aspect, first_frame=first_frame,
-                            images=tuple(images), voices=tuple(voices)),
+                            images=tuple(images), voices=tuple(samples)),
                 ", ".join(how) or "text only")
 
     async def _render(self, index: int) -> None:
@@ -198,7 +201,33 @@ class _Sequence:
             clip, _ = await create_clip_with_failover(request, unusable=self.unusable)
             self.notes.append(f"clip {index + 1}: the model refused a reference ({exc}), so it "
                               f"was made without it. Check it before publishing.")
+        clip, how = await self._listen(index, clip, how)
         self.clips[index], self.how[index] = clip, how
+
+    async def _listen(self, index: int, clip: bytes, how: str) -> tuple[bytes, str]:
+        """Make a clip once more when it says words nobody wrote. Once, because it is paid for.
+
+        The second one goes out WITHOUT the voice samples: in every clip where the model
+        babbled so far it had been given one, and right words in a slightly different voice
+        beat the right voice talking nonsense.
+        """
+        scene = self.scenes[index]
+        wrong = await asyncio.to_thread(hearing.problem_with, scene, clip)
+        if not wrong:
+            return clip, how
+        logger.warning("Clip %d/%d: %s. Making it once more", index + 1, len(self.scenes), wrong)
+        try:
+            request, new_how = await self._request(index, voices=False)
+            again, _ = await create_clip_with_failover(request, unusable=self.unusable)
+        except Exception as exc:  # noqa: BLE001 - the first one exists, a gap would be worse
+            logger.warning("The second try of clip %d failed: %s", index + 1, exc)
+            self.bad_speech[index] = wrong
+            return clip, how
+        still = await asyncio.to_thread(hearing.problem_with, scene, again)
+        if still:
+            logger.warning("Clip %d/%d again: %s", index + 1, len(self.scenes), still)
+            self.bad_speech[index] = still
+        return again, f"{new_how}, second try after wrong words"
 
     async def _make(self, index: int) -> None:
         try:
@@ -272,6 +301,12 @@ async def perform_create_sequence(
         return {"error": "cut_past_the_end",
                 "message": f"These cuts come after their clip has ended: {'; '.join(late)}. "
                            f"Times count from the start of EACH clip. Nothing was rendered."}
+    unsayable = [f"clip {i + 1}: {why}" for i, scene in enumerate(scenes)
+                 if (why := speech_problem(scene, lengths[i]))]
+    if unsayable:
+        return {"error": "speech_does_not_fit",
+                "message": f"{'; '.join(unsayable)}. Nothing was rendered. Fix the scenes and "
+                           f"call again."}
     continues = [i > 0 and (mode or "").strip().lower().startswith("cont")
                  for i, mode in enumerate(_per_clip(scene_continuity, count))]
 
@@ -357,10 +392,22 @@ async def perform_create_sequence(
               "clips": details}
     if picture_notes or film.notes:
         result["reference_notes"] = picture_notes + film.notes
+    if film.bad_speech:
+        result["wrong_words"] = [{"clip": i + 1, "problem": why}
+                                 for i, why in sorted(film.bad_speech.items())]
+        result["rendered_asset_paths"] = [
+            "" if i in film.bad_speech else path for i, path in
+            enumerate(await asyncio.to_thread(_keep, film.clips, reused))]
+        result["speech_warning"] = (
+            "Somebody listened to these clips and they do not say what you wrote, even after a "
+            "second try. Do NOT publish this video as it is. Write a shorter, simpler line for "
+            "each of them (one sentence, no lists, a clip just long enough for it) and call "
+            "again with `rendered_asset_paths` as returned here: only those clips are paid for.")
     if film.failed:
         result["failed_clips"] = [{"clip": i + 1, "error": why[:400]}
                                   for i, why in sorted(film.failed.items())]
-        result["rendered_asset_paths"] = await asyncio.to_thread(_keep, film.clips, reused)
+        result.setdefault("rendered_asset_paths",
+                          await asyncio.to_thread(_keep, film.clips, reused))
         result["warning"] = (
             f"only {len(clips)} of {count} clips rendered, so this video has a gap. Rewrite the "
             f"failed scene if the model refused its wording, then call again with "
@@ -440,13 +487,15 @@ def _make_create_sequence(state: dict):
         Args:
             scenes: One description per CLIP, in order (max 12). Write each in full: who is
                 in frame, where, the time of day and light (repeat it in every scene), what
-                happens in order, what the camera does.
+                happens in order, what the camera does. In ENGLISH, whatever language the
+                video is in: only the words inside <d> tags are in the audience's language.
                 - Several shots in one clip: ``[Shot 2] At 00:05.000, the camera cuts to a
                   close-up of ...``. Times count from the start of THAT clip. Each cut must
                   show something new. Without a marker the clip is one continuous shot.
                 - Speech: ``The boy with a bright, childlike voice (S1) says: <d>[Persian]
                   the exact words</d>``. Keep one ID per character through the WHOLE video:
-                  that is what keeps the voice the same. A narrator "says in an off-screen
+                  that is what keeps the voice the same. Write each line ONCE, in the shot
+                  where it starts; it runs on over the cuts. A narrator "says in an off-screen
                   voiceover" and has an ID too.
                 - Clip 1 sets the look of all the others, so show the main characters clearly
                   in it.
@@ -480,8 +529,10 @@ def _make_create_sequence(state: dict):
                 phrase. What an earlier video did is not a reason.
 
         Returns the merged ``asset_path``, its real ``duration_seconds`` (caption that one)
-        and, per clip, ``how`` it was anchored. Read ``warning``, ``failed_clips`` and
-        ``reference_notes`` before publishing.
+        and, per clip, ``how`` it was anchored. Read ``warning``, ``failed_clips``,
+        ``speech_warning`` and ``reference_notes`` before publishing. Every clip with a line is
+        listened to and compared with your words; ``wrong_words`` names those that say
+        something else.
         """
         if state.get("video_failures", 0) >= 2:
             return {"error": "video_circuit_open",

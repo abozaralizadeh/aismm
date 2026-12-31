@@ -21,6 +21,10 @@ pypdf>=4.0.0
 # (GenBox does the same). Used by aismm/video.py.
 imageio-ffmpeg>=0.5.0
 
+# Listens to generated clips and compares them with their script (aismm/hearing.py). Runs on
+# the CPU in its own process; the model (460 MB) is downloaded once by setup_service.sh.
+faster-whisper>=1.2.0
+
 # --- Web browsing (browse_page / save_media tools) ---
 # Headless Chromium, same engine as SandBox/AIBlog. Free, no API key. The browser
 # BINARY is a separate download: `playwright install --with-deps chromium`

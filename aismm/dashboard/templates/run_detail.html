@@ -233,6 +233,26 @@
   </section>
 
   <aside class="split-aside">
+    {% set spent = describe_cost(run.cost) %}
+    {% if spent %}
+      <h3>Cost: about {{ spent.total }}</h3>
+      <div class="table-scroll">
+      <table class="kv">
+        {% for line in spent.rows %}
+          <tr><td>{{ line.label }}<div class="muted small">{{ line.what }}</div></td>
+            <td class="nowrap">{{ line.usd }}</td></tr>
+        {% endfor %}
+      </table>
+      </div>
+      <p class="small muted">Counted from what this run used, at Azure's list prices in US
+        dollars, before tax. Your bill can differ a little. What a platform charges for
+        posting is not included.
+        {% if spent.unknown %}A price is missing for a model above: set it in
+          <code>MODEL_PRICES</code>.{% endif %}</p>
+    {% elif run.status.value != 'running' %}
+      <h3>Cost</h3>
+      <p class="small muted">Not recorded for this run.</p>
+    {% endif %}
     <h3>Details</h3>
     <div class="table-scroll">
     <table class="kv">

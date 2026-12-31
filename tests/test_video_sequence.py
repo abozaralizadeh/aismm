@@ -350,3 +350,38 @@ def test_the_tool_schemas_offer_no_sora_controls():
     text = json.dumps(tool.params_json_schema) + tool.description
     assert "cast_asset_paths" in text
     assert "remix" not in text.lower() and "sora" not in text.lower()
+
+
+def test_a_cut_asked_for_in_italian_is_not_forbidden():
+    """A live reel wrote its cuts as "stacco" and every clip went out with "no cuts"."""
+    prompt = clip_prompt.build_clip_prompt("Piano medio, poi stacco ravvicinato sulla mano.")
+    assert clip_prompt.ONE_SHOT not in prompt
+    assert clip_prompt.ONE_SHOT in clip_prompt.build_clip_prompt("Un tavolo. Staccionata verde.")
+
+
+# --- what the rehearsals of the psychologist reel wrote (2026-12-31) ------------------- #
+
+VOICEOVER = "The narrator (S1) says: <d>[Italian] Appoggia i piedi a terra e guarda intorno.</d>"
+
+
+def test_a_line_repeated_in_every_shot_is_refused_before_anything_is_paid_for(film):
+    result = _make([VOICEOVER + " [Shot 2] At 00:05.000, the camera cuts to her shoes. " + VOICEOVER])
+    assert result["error"] == "speech_does_not_fit" and "ONCE" in result["message"]
+    assert film.sent == []
+
+
+def test_more_words_than_the_clip_can_hold_are_refused(film):
+    result = _make(["(S1) says: <d>[Italian] " + "parola " * 40 + "</d>"], scene_seconds=[10])
+    assert "40 words" in result["message"] and film.sent == []
+
+
+def test_a_short_word_may_come_back(film):
+    assert "error" not in _make(["(S1) says: <d>No, no!</d> Then (S1) says: <d>No, no!</d>"])
+
+
+def test_a_speaker_without_brackets_still_keeps_their_voice(film):
+    _make(["one. The narrator, always S1, says: <d>[Italian] Uno S2.</d>",
+           "two. The same narrator, always S1, says: <d>[Italian] Due.</d>"])
+    assert film.of("two")[0].voices, "clip 2 gets the voice of clip 1"
+    assert "always (S1)" in film.of("two")[0].prompt
+    assert "Uno S2." in film.of("one")[0].prompt, "the words themselves are never touched"

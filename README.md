@@ -236,6 +236,22 @@ rejected key or no deployment is skipped for 15 minutes and then tried again
 (`VIDEO_HEALTH_TTL_SECONDS`). When everything fails, the error names every resource and what it
 answered.
 
+### What a run costs
+
+The Runs page has a **Cost** column, and each run's page splits it into text model, web searches,
+images and video. What was used is counted exactly, from the answers of the models themselves. The
+price is Azure's list price in US dollars before tax, so read the total as a good estimate: the real
+bill can differ a little, and Azure never reports it per run. A failed run shows what it spent until
+it failed. Runs from before this existed say "Not recorded". What a platform charges for its API (X
+does) isn't included.
+
+If your deployment has a name the app doesn't know, the page says "price unknown". Tell it the price
+with `MODEL_PRICES`, in dollars per million tokens (video is per second):
+
+```bash
+MODEL_PRICES={"text": {"my-deployment": {"input": 0.10, "cached": 0.01, "output": 0.50}}}
+```
+
 ### Environment variable reference
 
 | Variable | Purpose |
@@ -249,6 +265,8 @@ answered.
 | `APIM_BASE_URL` / `APIM_SUBSCRIPTION_KEY` / `APIM_KEY_HEADER` / `APIM_API_VERSION` | APIM LLM. |
 | `AZURE_VIDEO_ENDPOINTS` / `AZURE_VIDEO_KEYS` / `AZURE_VIDEO_MODEL` | Video pool (comma-separated, index-aligned). |
 | `VIDEO_RESOLUTION` | `480P`, `768P` (default) or `1080P`. |
+| `VIDEO_SPEECH_CHECK` | `1` (default) listens to each clip and makes it once more when it says words nobody wrote. |
+| `MODEL_PRICES` | JSON with your own prices, for [what a run costs](#what-a-run-costs). |
 | `VIDEO_MAX_ATTEMPTS` | Resources one clip may try before failing; `0` = auto (pool size, capped at 3). |
 | `AZURE_OPENAI_API_KEY_DALLE` / `_ENDPOINT_DALLE` / `_MODEL_DALLE` | Image generation. |
 | `AISMM_TOKEN_KEY` | Fernet key for encrypting OAuth tokens (auto-generated to `tokens.key` if unset). |
@@ -683,7 +701,8 @@ Characters can't change inside a clip, so a few long clips beat many short ones.
   sheet from `generate_image` for a drawn cast. Pictures of people work. Live action doesn't need a
   generated sheet: the stills are enough.
 - `style` describes the look and the characters, and is sent with every clip word for word.
-- A speaker with an ID like `(S1)` keeps their voice: the app gives later clips a sample of it.
+- A speaker with an ID like `(S1)` keeps their voice: the app gives later clips a sample of it,
+  taken from where they really talk and ending at a pause.
 
 **The controls per clip**
 
@@ -693,6 +712,13 @@ Characters can't change inside a clip, so a few long clips beat many short ones.
 | `scene_continuity` | Empty for a new shot, `"continue"` to start on the last frame of the clip before |
 | `reference_asset_paths` | One picture for this clip, such as a comic panel |
 | `reference_use` | `"look"` stages a new scene from that picture, `"opening"` starts the clip on it |
+
+**Every clip is listened to.** The video model sometimes fills a pause with words that don't exist
+in any language. So after each clip with a line, speech recognition on your own machine (free, no
+API) writes down what was said and compares it with the script. If there are words nobody wrote, or
+a big part of the line is missing, the clip is made once more, and that second try is paid for. If
+it's still wrong the agent is told not to publish it. `VIDEO_SPEECH_CHECK=0` turns this off. A line
+written twice in one clip, or too long for it, is refused before anything is rendered.
 
 **When something goes wrong.** If the model refuses a picture, the agent gets the reason and picks
 another one. If a clip fails, the rest is still merged and the result says which one is missing. In

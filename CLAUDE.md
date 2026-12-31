@@ -328,6 +328,8 @@ The publish gate is the core design point (autonomy + guardrail): the agent alwa
 | [aismm/platforms/](aismm/platforms/) | base + registry + instagram/twitter/youtube/tiktok |
 | [aismm/platforms/apps.py](aismm/platforms/apps.py) | which OAuth app credentials a connect uses (DB app → `.env` fallback) |
 | [aismm/platforms/setup_guides.py](aismm/platforms/setup_guides.py) | per-platform "where to get these credentials" text shown on the Apps page |
+| [aismm/hearing.py](aismm/hearing.py) | listens to finished clips and compares them with the script |
+| [aismm/costs.py](aismm/costs.py) | what a run spent on models, counted per call and priced |
 | [aismm/orchestrator.py](aismm/orchestrator.py) | per-account run + lock + `approve_staged`/`reject_staged` |
 | [aismm/store/](aismm/store/) | base + local_store (SQLite) + azure_store (Table) + blob_media (Blob) |
 | [aismm/dashboard/app.py](aismm/dashboard/app.py) | Flask control center (accounts, instructions, runs, OAuth callbacks, `/assets`) |
@@ -975,6 +977,24 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   line the model invents words, hence `ONLY_THESE_WORDS`; it is about words only, never music. Every
   picture is named by number and given a job. The scene goes LAST and untouched, since the agent may
   end it with sound and music paragraphs.
+- **The model invents speech, so every clip is LISTENED to** ([hearing.py](aismm/hearing.py)). The
+  first live reel (2026-12-31) said its Italian line with 4 seconds of nonsense in the middle, in 2
+  clips of 3, and was published: the agent cannot hear. Now faster-whisper (`small`, CPU, int8, own
+  subprocess, one at a time, about 5s a clip) transcribes each clip with a line and `compare`s it
+  with the script: 3 or more words nobody wrote, or 40% missing, is a problem. Letters decide, not
+  words, since mishearing is normal. Measured on 15 real clips in 3 languages: 3 bad caught, 12
+  good passed. A bad clip is made ONCE more, without the voice sample (every clip that babbled had
+  one); still bad gives `wrong_words` + `speech_warning`, and it is left out of
+  `rendered_asset_paths`. No package, no model, or a crash counts as fine: a net must not stop a
+  video. `VIDEO_SPEECH_CHECK=0` turns it off, and tests pin it off.
+- **A voice sample is SPEECH, ending at a pause** (`video.extract_voice` / `speech_window`). It was
+  the first 8 seconds of the clip: 3.6s of rain and a sentence cut in half, in that same reel.
+- **Lines are checked before rendering** (`clip_prompt.speech_problem`): one written again in each
+  shot (a rehearsal did it) would be said each time, and more than 3 words a second cannot fit. A
+  bare `S1` gets its brackets in `tag_lines`, or the narrator is nobody and each clip gets a new voice.
+- **Scenes are written in ENGLISH, only the `<d>` words in the audience's language.** The reel asked
+  for cuts as "stacco"; the English-only check then added "no cuts", and the camera slid from her
+  face to her hand and back, cutting her head off. `_ASKS_FOR_CUT` knows a few languages now.
 - **Scenes know nothing of each other.** A night story turned to daylight in clips 2 and 3 because
   only scene 1 said night: the cast rule keeps characters, the place and light follow the scene. The
   prompt makes the agent repeat time of day and light every time.
@@ -1578,6 +1598,15 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
 - **Tracing needs `langsmith` installed** — it's a hard dep in requirements.txt (SandBox does the
   same). `set_trace_processors([OpenAIAgentsTracingProcessor()])` only; never add `wrap_openai` or
   `@traceable` on the same calls (duplicates traces, flattens the span tree).
+- **What a run cost is COUNTED in code** ([costs.py](aismm/costs.py), `Run.cost_json`). One `Meter`
+  per run in a ContextVar, set in `orchestrator._run_one`. `llm.MeteredModel` counts every model call
+  (nudge, vision and compaction too) and its web searches; `create_clip_with_failover` counts each
+  delivered clip, `perform_generate_image` each image. Prices are Azure's public list
+  (`prices.azure.com/api/retail/prices`, read 2026-12-31), global, short context, no tax: counts
+  exact, money an estimate. An unknown model shows "price unknown", never a guess; `MODEL_PRICES`
+  sets it. The meter writes onto the run in memory on every call, and `_save_cost` re-reads the row
+  and saves at the end, failed runs included. `cost_json` is in `_RUN_SUMMARY_FIELDS`. A new paid
+  call needs one `costs.add_*` line. X's own API charges are not in it.
 - **`WebSearchTool` is hosted** (runs in the Responses API). If a deployment/region lacks it, swap
   [tools/web_search.py](aismm/tools/web_search.py) for a fallback (LangChain `{"type":"web_search"}`,
   Tavily, DDG) — one file.

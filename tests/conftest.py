@@ -34,6 +34,9 @@ _TEST_ENV = {
     "AISMM_DATA_DIR": tempfile.mkdtemp(prefix="aismm-tests-"),
     # video failover attempts must not depend on a real pool being configured.
     "VIDEO_MAX_ATTEMPTS": "0",
+    # Speech recognition is slow and needs a downloaded model; tests fake it.
+    "VIDEO_SPEECH_CHECK": "0",
+    "MODEL_PRICES": "",
     # Metrics-refresh window is read at import; pin it so a developer's .env
     # cannot change what the feedback-loop tests see.
     "METRICS_REFRESH_DAYS": "30",

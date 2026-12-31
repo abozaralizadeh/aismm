@@ -94,7 +94,7 @@ _ROWKEY_UNSAFE = re.compile(r"[/\\#?\x00-\x1f\x7f-\x9f]")
 _RUN_SUMMARY_FIELDS = (
     "RowKey", "workspace_id", "instruction_id", "account_id", "status", "caption",
     "asset_path", "asset_paths_json", "placement", "external_url", "external_id",
-    "metrics_json", "metrics_updated_at", "error", "created_at",
+    "metrics_json", "metrics_updated_at", "cost_json", "error", "created_at",
 )
 # How long one read of the run summaries answers every list and count. Any run
 # this process writes clears it at once, so the only staleness left is a run
@@ -342,6 +342,7 @@ class AzureStore(Store):
             "asset_paths_json": r.asset_paths_json, "placement": r.placement,
             "external_url": r.external_url, "external_id": r.external_id,
             "metrics_json": r.metrics_json, "metrics_updated_at": r.metrics_updated_at,
+            "cost_json": r.cost_json,
             "error": r.error, "log": r.log,
             "prompt": r.prompt, "created_at": r.created_at,
         }
@@ -358,6 +359,7 @@ class AzureStore(Store):
             external_url=e.get("external_url", ""), external_id=e.get("external_id", ""),
             metrics_json=e.get("metrics_json", "{}"),
             metrics_updated_at=_parse_dt(e.get("metrics_updated_at")),
+            cost_json=e.get("cost_json", "{}"),
             error=e.get("error", ""),
             log=e.get("log", ""), prompt=e.get("prompt", ""),
             created_at=_parse_dt(e.get("created_at")) or _now(),

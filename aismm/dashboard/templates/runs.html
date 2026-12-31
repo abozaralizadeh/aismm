@@ -125,6 +125,7 @@
     <th>{{ sort_header('status', 'Status', filters, runs_url) }}</th>
     <th>Caption / error</th>
     <th>Performance</th>
+    <th title="What the run spent on models, estimated from Azure's list prices">Cost</th>
     <th></th>
   </tr></thead>
   <tbody>
@@ -174,6 +175,10 @@
             {% for p in pills %}<span class="metric"><b>{{ p.value }}</b> {{ p.label }}</span>{% endfor %}
           </span>
         {% else %}<span class="muted">—</span>{% endif %}
+      </td>
+      <td class="small nowrap">
+        {% set spent = describe_cost(r.cost) %}
+        {% if spent %}{{ spent.total }}{% else %}<span class="muted" title="Not recorded">n/a</span>{% endif %}
       </td>
       <td class="nowrap">
         <a class="small" href="{{ url_for('run_detail', run_id=r.id) }}">details →</a>

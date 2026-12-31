@@ -9,6 +9,7 @@ external services is resolved here once, so the rest of the codebase never calls
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -151,6 +152,21 @@ def video_resolution(value: str | None) -> str:
     """A resolution the model accepts; anything else is the native 768P."""
     wanted = (value or "").strip().upper()
     return wanted if wanted in VIDEO_RESOLUTIONS else "768P"
+
+
+def model_prices(value: str | None) -> dict:
+    """``MODEL_PRICES``: ``{"text": {"my-deployment": {"input": 1, "output": 4}}}``.
+
+    Kinds are ``text`` and ``image`` (dollars per 1M tokens), ``video`` (dollars per second,
+    by resolution) and ``search`` (dollars each). A typo here must not stop the app: prices
+    only decide what a run is SAID to cost.
+    """
+    try:
+        prices = json.loads(value or "{}")
+        return prices if isinstance(prices, dict) else {}
+    except json.JSONDecodeError:
+        logging.getLogger("aismm.config").warning("MODEL_PRICES is not valid JSON; ignored")
+        return {}
 
 
 @dataclass(frozen=True)
@@ -389,6 +405,10 @@ class Settings:
     run_timeout_seconds: int = 7200
     # How long ONE clip may take before it is abandoned and retried elsewhere.
     video_job_timeout_seconds: int = 600
+    # Listen to every finished clip and make it once more when it says words nobody wrote.
+    video_speech_check: bool = True
+    # The operator's own prices, for models or deployment names ``costs`` does not know.
+    model_prices: dict = field(default_factory=dict)
     # Refuse to publish a caption that narrates the run's own failure. See
     # tools/publish_tool.meta_caption_reason.
     publish_content_guard: bool = True
@@ -564,6 +584,8 @@ def load_settings() -> Settings:
         run_timeout_seconds=int(os.getenv("RUN_TIMEOUT_SECONDS", "7200") or 0),
         video_job_timeout_seconds=int(
             os.getenv("VIDEO_JOB_TIMEOUT_SECONDS", "600") or 600),
+        video_speech_check=_bool(os.getenv("VIDEO_SPEECH_CHECK"), True),
+        model_prices=model_prices(os.getenv("MODEL_PRICES")),
         publish_content_guard=_bool(os.getenv("PUBLISH_CONTENT_GUARD"), True),
         publish_duplicate_guard_strict=_bool(
             os.getenv("PUBLISH_DUPLICATE_GUARD_STRICT"), False),

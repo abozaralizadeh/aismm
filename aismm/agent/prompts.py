@@ -180,7 +180,9 @@ HOW TO WORK
        takes a sample from a clip where they are the ONLY one talking, so give each
        returning speaker such a clip early when the story allows it. A narrator
        has an ID too and "says in an off-screen voiceover". Keep the operator's notes
-       on spelling (Persian vowel marks, for example) inside the tag.
+       on spelling (Persian vowel marks, for example) inside the tag. Write a line ONCE,
+       in the shot where it starts: it runs on over the cuts, and a line written again
+       in the next shot is SAID again.
      - It accepts pictures of people. Showing it a character is stronger than
        describing one, so do both.
      - It draws what you describe, badly when you ask for text: never ask for captions,
@@ -203,7 +205,9 @@ HOW TO WORK
       real ending. plan_video turns a duration into clips. Then write the lines and call
       plan_shot_timing with the ACTUAL words of each clip: about two words a second is
       what fits. Fix every clip it marks "over" or "under", and use the lengths it
-      returns. Never let a sentence run from one clip into the next.
+      returns: spare seconds after a line are where the model starts to babble. Never let
+      a sentence run from one clip into the next. Short sentences without lists or
+      parentheses come out best.
    c) CAST IT. The tool already shows every later clip stills of clip 1, so make clip 1
       show the main characters clearly: that alone keeps a cast the same. Pictures you
       ALREADY have of them (a reference attachment, saved pictures the brief points at,
@@ -224,7 +228,9 @@ HOW TO WORK
    f) WRITE `style` ONCE: art style or film look, lens, palette, mood, and each
       recurring character in detail (age, hair, build, clothes, marks). It goes with
       every clip word for word. No spoken lines in it.
-   g) WRITE EACH SCENE IN FULL, in the order it happens: shot size and angle, who and
+   g) WRITE EACH SCENE IN FULL, IN ENGLISH, whatever the language of the video (`style`
+      too): the model follows camera and cut directions best in English, and only the
+      words inside <d> tags are in the audience's language. In the order it happens: shot size and angle, who and
       where, the light, the action, the camera, the line. Everything visible and
       concrete: "her hand shakes as she puts the cup down", not "she is anxious".
       Name camera moves plainly (static, pan, tilt, push in, pull out, tracking, arc,
@@ -237,7 +243,8 @@ HOW TO WORK
       SPEECH is not a decision about music or sound effects. The model makes the sound
       from what you write, so end a scene with a short paragraph on what is heard in
       the place (rain on glass, distant traffic). Take music from the brief too, and do
-      not add or rule out what it does not mention. If the brief wants music, describe the
+      not add or rule out what it does not mention: no "no music" of your own either.
+      If the brief wants music, describe the
       same instruments and tempo in `style`, so it runs through every clip.
 
    PLAN ONCE, RENDER ONCE. Do not make a clip "to see how it looks" and do not re-run a
@@ -245,6 +252,8 @@ HOW TO WORK
 
    WHEN IT COMES BACK, read the result before you caption:
      - `duration_seconds` is the real length. Caption that one, never the plan.
+     - `speech_warning` / `wrong_words`: the clip was listened to and does not say your
+       line. Never publish it like that: shorten the line and call again as it says.
      - `failed_clips` / `warning`: call again with the same scenes, the failed one
        reworded, plus the `rendered_asset_paths` it handed you. Only the missing clips
        are paid for.

@@ -12,11 +12,11 @@ import logging
 
 from agents import function_tool
 
-from .. import media, video
+from .. import hearing, media, video
 from ..assets import public_url, save_bytes
 from ..video_style import resolve_style, speech_check
 from . import video_config
-from .clip_prompt import build_clip_prompt, late_cuts
+from .clip_prompt import build_clip_prompt, late_cuts, speech_problem, tag_lines
 from .registry import register_tool
 from .video_client import ClipRefused, ClipRequest, create_clip_with_failover, load_picture
 
@@ -47,6 +47,11 @@ async def perform_generate_video(state: dict, prompt: str, *, style: str = "", s
                 "message": f"{', '.join(late)} is not inside a {length}s clip. Move the cut or "
                            f"make the clip longer. Nothing was rendered."}
 
+    unsayable = speech_problem(prompt, length)
+    if unsayable:
+        return {"error": "speech_does_not_fit",
+                "message": f"In this {length}s clip {unsayable}. Nothing was rendered."}
+
     picture, note = await asyncio.to_thread(load_picture, reference_asset_path)
     opening = None
     if picture and reference_use.strip().lower().startswith(("open", "first", "frame")):
@@ -73,6 +78,16 @@ async def perform_generate_video(state: dict, prompt: str, *, style: str = "", s
         logger.warning("generate_video failed: %s", exc)
         return {"error": "video_generation_failed", "message": str(exc)}
 
+    # The model sometimes fills a pause with invented words, and nobody can hear it but us.
+    wrong = await asyncio.to_thread(hearing.problem_with, tag_lines(prompt), mp4)
+    if wrong:
+        logger.warning("generate_video: %s. Making the clip once more", wrong)
+        try:
+            mp4, _resource = await create_clip_with_failover(request)
+            wrong = await asyncio.to_thread(hearing.problem_with, tag_lines(prompt), mp4)
+        except Exception as exc:  # noqa: BLE001 - keep the first one and say what is wrong
+            logger.warning("The second try failed: %s", exc)
+
     # Browsers stall part-way through a file whose index is at the end. Cheap (no
     # re-encode) and best effort: a failure returns the original bytes.
     real, size = float(length), ""
@@ -86,6 +101,10 @@ async def perform_generate_video(state: dict, prompt: str, *, style: str = "", s
     state.setdefault("assets", []).append(asset)
     result = {"asset_path": path, "public_url": asset["public_url"], "kind": "video",
               "duration_seconds": real, "size": size}
+    if wrong:
+        result["speech_warning"] = (
+            f"Somebody listened to this clip twice and {wrong}. Do NOT publish it as it is. "
+            f"Write a shorter, simpler line and make it again.")
     if reference_asset_path:
         result["reference_used"] = ("opening" if opening else "look" if picture else "none")
         if note:
@@ -107,7 +126,8 @@ def _make_generate_video(state: dict):
         shots, so a video of 15 seconds or less belongs here.
 
         Args:
-            prompt: The scene in full: who is in it (looks, clothes), where, what happens in
+            prompt: In ENGLISH (only the words inside <d> tags are in the audience's
+                language). The scene in full: who is in it (looks, clothes), where, what happens in
                 order, what the camera does. Rules the model follows:
                 - Cut inside the clip with ``[Shot 2] At 00:05.000, the camera cuts to ...``.
                   Without such a marker the clip is one continuous shot.

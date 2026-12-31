@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from .. import costs
 from . import video_config as config
 
 logger = logging.getLogger("aismm.video")
@@ -382,6 +383,7 @@ async def create_clip_with_failover(
         try:
             mp4 = await create_clip(resource, request)
             config.mark_healthy(resource)
+            costs.add_video(resource["model"], request.seconds, config.resolution())
             if tried:
                 logger.info("Video clip succeeded on %s after %d failed attempt(s)",
                             _host(resource), len(tried))

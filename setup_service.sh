@@ -85,6 +85,14 @@ if [[ "$SKIP_INSTALL" != "1" ]]; then
     echo "Dependencies unchanged — skipping pip (FORCE_INSTALL=1 to reinstall)."
   fi
 
+  # The speech model that listens to generated clips (aismm/hearing.py). Cached per user, so
+  # it is fetched as the service user. Without it the first video run downloads it.
+  if [[ "${SKIP_SPEECH:-0}" != "1" ]]; then
+    run_as_service_user "'$VENV_PATH/bin/python' -c \"from faster_whisper import download_model; download_model('small')\" >/dev/null 2>&1" \
+      && echo "Speech model ready." \
+      || echo "Warning: speech model download failed; clips will not be listened to until it works." >&2
+  fi
+
   # Chromium for the browse_page/save_media tools. The binary is a separate
   # download from the pip package, and it is cached PER USER (~/.cache/
   # ms-playwright) — so the system libraries go in as root, but the browser

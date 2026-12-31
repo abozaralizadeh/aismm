@@ -5,6 +5,20 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2026-12-31: The voice that stopped being human
+
+The first real reel with the new video model went live on the psychology page. A woman in a kitchen, nice light, calm Italian voice. "Dedica dieci minuti, di giorno, alle tue preoccupazioni." And then: "Mi raviavu tu com'a di l'uturrituna che gli valve tu in litri." Four seconds of a language that doesn't exist, and then the rest of the sentence as if nothing happened.
+
+The agent published it, because the agent can't hear. It writes the script, gets a file back, and trusts it.
+
+Some of it was our own fault. To keep the same voice in every clip we send a sample of it, and the sample was just the first 8 seconds of clip 1: 3.6 seconds of rain and half a sentence. Now it's only the speech, and it ends at a pause. And the agent had asked for its cuts in Italian ("stacco"), while our code only looked for the English word, so it added "no cuts" and the camera wandered down to her hands and left her head out of the frame.
+
+But better prompts only make nonsense less likely. So now something listens. Every clip goes through speech recognition on our own server, for free, and gets compared with the script. Words nobody wrote? It's made once more. Still wrong? The agent isn't allowed to post it. I ran it on 15 clips I already had, in Italian, English and Persian: it caught the 3 bad ones and left the 12 good ones alone.
+
+Rehearsing the new brief with a fake renderer found one more. The agent copied the narrator's whole line into every shot of the clip, so the voice would have said it three times in twelve seconds. That's refused now before it costs anything.
+
+Runs also show what they cost. The answer for a 40-second reel: about 5 cents of thinking and 3 dollars and 30 cents of video.
+
 ## 2026-12-31: Video is back, and the old tricks went in the bin
 
 Azure switched off Sora 2 on 2 November and there was nothing to replace it with. Now there is: MiniMax H3 Max, made by fal and offered in Azure Foundry. I deployed it on five resources and video works again.

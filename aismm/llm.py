@@ -28,6 +28,7 @@ from agents import (ModelSettings, OpenAIResponsesModel, RunConfig,
                     set_default_openai_client)
 from openai import AsyncAzureOpenAI
 
+from . import costs
 from .async_clients import ClientCache
 from .config import LLMSettings, settings
 
@@ -265,6 +266,19 @@ def _client_for(llm: LLMSettings) -> AsyncAzureOpenAI:
     return _CLIENTS.get(_fingerprint(llm), build)
 
 
+class MeteredModel(OpenAIResponsesModel):
+    """The SDK's model, counting what each call used toward the current run's cost.
+
+    Here rather than around ``Runner.run`` so that every call is counted: the run itself, a
+    retry, the vision helper, the memory summary, and the calls of a run that later fails.
+    """
+
+    async def get_response(self, *args, **kwargs):
+        answer = await super().get_response(*args, **kwargs)
+        costs.add_text(str(self.model), answer.usage, answer.output)
+        return answer
+
+
 def build_model_for(llm: LLMSettings) -> OpenAIResponsesModel:
     """Return a Responses model bound to a SPECIFIC connection.
 
@@ -275,7 +289,7 @@ def build_model_for(llm: LLMSettings) -> OpenAIResponsesModel:
     The ``OpenAIResponsesModel`` wrapper is rebuilt each call (it is a name plus a
     client reference); what is cached, and what matters, is the CLIENT underneath.
     """
-    return OpenAIResponsesModel(model=llm.model, openai_client=_client_for(llm))
+    return MeteredModel(model=llm.model, openai_client=_client_for(llm))
 
 
 def _client() -> AsyncAzureOpenAI:
@@ -294,7 +308,7 @@ def build_model() -> OpenAIResponsesModel:
     This still registers the client as the SDK default so the hosted
     ``WebSearchTool`` and any SDK-default consumers route through it.
     """
-    return OpenAIResponsesModel(model=settings.llm.model, openai_client=_client())
+    return MeteredModel(model=settings.llm.model, openai_client=_client())
 
 
 def configure_tracing() -> None:

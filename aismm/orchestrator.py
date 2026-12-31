@@ -13,7 +13,9 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import cooldown, engagement_ledger, logging_setup, publish_ledger, stuck, tokens
+from . import (
+    cooldown, costs, engagement_ledger, logging_setup, publish_ledger, stuck, tokens,
+)
 from .async_clients import close_loop_clients
 from .config import settings
 from .agent import run_for_account
@@ -581,6 +583,23 @@ def _record_outcome(store, instruction, account, run, status: str = "",
     stuck.record(store, instruction, account, status, reason, note=note)
 
 
+def _save_cost(store, run, meter) -> None:
+    """Write what the run spent, including what it spent after its last save.
+
+    Re-read first: publishing and the failure paths each save the run, and this must not
+    put an older copy back over them.
+    """
+    if not meter.lines:
+        return
+    try:
+        final = store.get_run(run.id) or run
+        final.cost_json = run.cost_json = meter.to_json()
+        store.update_run(final)
+        logger.info("RUN COST  %s | about %s", run.id[:8], costs.format_usd(meter.total))
+    except Exception as exc:  # noqa: BLE001 - never lose a run over its price tag
+        logger.warning("Could not save the cost of run %s: %s", run.id[:8], exc)
+
+
 def _run_one(instruction: Instruction, account: Account, store,
              prompt_override: str = "", *, manual: bool = False) -> dict:
     # Cheapest guard first: a platform that structurally cannot do this task is
@@ -627,6 +646,7 @@ def _run_one(instruction: Instruction, account: Account, store,
     # Tag every log line this run produces. Concurrent runs (a dashboard "Run now"
     # next to a scheduled fire) otherwise interleave indistinguishably.
     log_token = logging_setup.current_run_id.set(run.id[:8])
+    meter, cost_token = costs.start(run)
     try:
         logger.info("RUN START %s | instruction='%s' account=%s (%s) mode=%s media_pref=%s",
                     run.id[:8], instruction.name, account.handle or account.external_id,
@@ -668,6 +688,8 @@ def _run_one(instruction: Instruction, account: Account, store,
         _record_outcome(store, instruction, account, run, "failed", message)
         return {"account_id": account.id, "status": "failed", "error": message}
     finally:
+        costs.stop(cost_token)
+        _save_cost(store, run, meter)
         store.release_lock(lock_key)
         logging_setup.current_run_id.reset(log_token)
 

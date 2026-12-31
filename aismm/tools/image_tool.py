@@ -40,6 +40,7 @@ import logging
 from agents import function_tool
 from openai import APIConnectionError, APITimeoutError, AsyncAzureOpenAI
 
+from .. import costs
 from ..assets import public_url, read_bytes, save_bytes
 from ..async_clients import ClientCache
 from ..config import ImageSettings, settings
@@ -299,6 +300,7 @@ async def perform_generate_image(
             kwargs = retry
             if retry_note:
                 note = "; ".join(n for n in [note, retry_note] if n)
+    costs.add_image(model, getattr(response, "usage", None))
     try:
         data = base64.b64decode(response.data[0].b64_json)
     except Exception as exc:  # noqa: BLE001

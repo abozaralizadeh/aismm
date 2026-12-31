@@ -331,6 +331,9 @@ class Run(SQLModel, table=True):
     # keys depend on the platform. metrics_updated_at is None until first polled.
     metrics_json: str = "{}"
     metrics_updated_at: datetime | None = None
+    # What the run spent on models, estimated from what each call used (see costs.py).
+    # "{}" is "not recorded": a run from before this existed, or one that called no model.
+    cost_json: str = "{}"
     error: str = ""
     log: str = ""                            # short human-readable trace of the run
     # The kickoff prompt this run actually received — brief + memory + note +
@@ -359,6 +362,13 @@ class Run(SQLModel, table=True):
 
     def set_metrics(self, value: dict) -> None:
         self.metrics_json = json.dumps(value or {})
+
+    @property
+    def cost(self) -> dict:
+        try:
+            return json.loads(self.cost_json or "{}")
+        except json.JSONDecodeError:
+            return {}
 
 
 class StagedPost(SQLModel, table=True):
