@@ -6,7 +6,7 @@ was published, because the agent cannot hear and nothing else listened. Asking t
 not to do it helps and does not settle it. This does: speech recognition on our own
 machine, no API and no cost.
 
-It runs in a SEPARATE process, one at a time: the recogniser needs about 700 MB, which must
+It runs in a SEPARATE process, one at a time: the recogniser needs about 1 GB, which must
 go back to the machine afterwards, and a crash in it must not take the web server along.
 
 It judges only what it can judge. Small mishearings are normal ("nufar" for "nufār"), so
