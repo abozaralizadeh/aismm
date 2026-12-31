@@ -457,9 +457,9 @@ def _make_create_sequence(state: dict):
                 left out). Use ``plan_video`` or ``plan_shot_timing``.
             orientation: "portrait" (Reels/TikTok/Shorts), "landscape" (YouTube/X), "square".
             cast_asset_paths: Up to 4 pictures of the recurring characters, attached to EVERY
-                clip: a character sheet from ``generate_image``, saved photos, or reference
-                attachments. Real and drawn people both work. The strongest way to keep a cast
-                the same; worth making a sheet when characters return in several clips.
+                clip: reference attachments, saved photos, or a character sheet from
+                ``generate_image`` for a DRAWN cast. Optional: stills of clip 1 already go with
+                every later clip, so do not generate a sheet of realistic people for this.
             reference_asset_paths: One picture per clip, same order as ``scenes`` ("" for
                 none), for example the comic panel this clip tells.
             reference_use: How those per-clip pictures are used. "look" (default): stage the

@@ -958,6 +958,10 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   the last frame of the one before. A clip waits only for EARLIER clips (clip 1, the one it
   continues, its voice samples), so the rest run in parallel without a possible deadlock. The stills
   are taken under a lock: two clips asking at once once sent the second out with no pictures.
+- **No generated character sheet for live action.** In the first real agent run the agent asked for a
+  photo-style sheet of a mother and child; the image gateway timed out on it (the known problem with
+  realistic children) and 8 minutes went by before any video. Stills of clip 1 keep a live-action cast
+  on their own, so the prompt asks for a sheet only for DRAWN casts, and never to retry one.
 - **Voices are kept by ID.** A speaker written `(S1)` in every scene sounds the same: the first clip
   where only they talk goes to later clips as an audio sample. Measured median pitch: 168 Hz
   original, 180 with the sample, 208 to 211 without. A clip with two speakers is never a sample.

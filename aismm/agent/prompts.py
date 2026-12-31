@@ -166,12 +166,16 @@ HOW TO WORK
      - One clip can hold SEVERAL SHOTS. Write "[Shot 2] At 00:05.000, the camera cuts
        to a close-up of ..." and it cuts exactly there. Times count from the start of
        that clip. Inside a clip the cast cannot change, so prefer a few long clips
-       with cuts inside over many short ones. With no marker the clip is one
+       with cuts inside over many short ones. A clip of 8 seconds or more usually wants
+       two or three shots (wide, close, a new angle): 15 seconds of one take is slow,
+       so only do that when the brief wants it. With no marker the clip is one
        continuous take: then give it one main action and one camera move.
      - It says the words you write, in the language you write, in the mouth you name.
        Write speech like this: The old man with a slow, deep voice (S1) says:
        <d>[Persian] the exact words</d>. S1, S2 ... are IDs: the same person keeps the
-       same ID in every clip, which is also what keeps their VOICE the same. A narrator
+       same ID in every clip, which is also what keeps their VOICE the same: the tool
+       takes a sample from a clip where they are the ONLY one talking, so give each
+       returning speaker such a clip early when the story allows it. A narrator
        has an ID too and "says in an off-screen voiceover". Keep the operator's notes
        on spelling (Persian vowel marks, for example) inside the tag.
      - It accepts pictures of people. Showing it a character is stronger than
@@ -197,12 +201,16 @@ HOW TO WORK
       plan_shot_timing with the ACTUAL words of each clip: about two words a second is
       what fits. Fix every clip it marks "over" or "under", and use the lengths it
       returns. Never let a sentence run from one clip into the next.
-   c) CAST IT. For characters who come back in several clips, get a picture of them
-      first: a reference attachment, saved pictures the brief points at, a sheet your
-      memory names, or ONE character sheet from generate_image (everybody, full body,
-      clear faces, plain background). Pass it as cast_asset_paths, and it goes with
-      every clip. Without one the tool uses stills of clip 1, so clip 1 must show the
-      main characters clearly. A one-off person in a single clip needs no sheet.
+   c) CAST IT. The tool already shows every later clip stills of clip 1, so make clip 1
+      show the main characters clearly: that alone keeps a cast the same. Pictures you
+      ALREADY have of them (a reference attachment, saved pictures the brief points at,
+      a sheet your memory names) go in cast_asset_paths on top.
+        - DRAWN or animated characters who come back in several clips: make ONE sheet
+          with generate_image (everybody, full body, clear faces, plain background) and
+          pass it. Save its path in memory if the series goes on.
+        - LIVE ACTION: do not generate one. The image service is slow with realistic
+          people and refuses many pictures of children. Describe them in `style`.
+      If a sheet fails once, go on without it. Never retry it.
    d) CHOOSE THE PER-CLIP PICTURES, only if you have them. reference_asset_paths gives
       a clip its own picture, such as the comic panel it tells. reference_use="look"
       stages a fresh scene from it; "opening" starts the clip ON that picture, which

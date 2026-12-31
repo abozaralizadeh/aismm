@@ -679,8 +679,9 @@ Characters can't change inside a clip, so a few long clips beat many short ones.
 **How the cast stays the same**
 
 - Every clip after the first is shown stills of clip 1. This is automatic.
-- `cast_asset_paths` adds up to 4 pictures of the characters to **every** clip: a character sheet from
-  `generate_image`, or photos. Pictures of people work. This is the strongest option.
+- `cast_asset_paths` adds up to 4 pictures of the characters to **every** clip: photos, or a character
+  sheet from `generate_image` for a drawn cast. Pictures of people work. Live action doesn't need a
+  generated sheet: the stills are enough.
 - `style` describes the look and the characters, and is sent with every clip word for word.
 - A speaker with an ID like `(S1)` keeps their voice: the app gives later clips a sample of it.
 

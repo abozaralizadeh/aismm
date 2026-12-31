@@ -389,9 +389,10 @@ def _make_generate_image(state: dict):
                 same across posts, reuse the same asset_path and record it in
                 memory, so the next run reuses it rather than inventing a new one.
 
-                For a VIDEO with recurring characters, make one character sheet
+                For a VIDEO with recurring DRAWN characters, make one character sheet
                 here (everybody, full body, clear faces, plain background) and pass
-                it to ``create_video_sequence`` as ``cast_asset_paths``. A picture
+                it to ``create_video_sequence`` as ``cast_asset_paths``. A live-action cast
+                needs none. A picture
                 that should OPEN a clip must be made in the clip's shape.
 
         SENSITIVE SUBJECTS (health, mental health, disorders, grief, abuse): the
