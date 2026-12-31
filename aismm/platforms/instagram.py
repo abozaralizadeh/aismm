@@ -1089,6 +1089,23 @@ class Instagram(SocialPlatform):
                       "limit": min(wanted - len(collected), 100)}
         return collected[:wanted]
 
+    async def media_images(self, access_token: str, media_id: str) -> dict:
+        """One own post's pictures at full size, a carousel's items in their order.
+
+        ``media_url`` on a carousel is only its first item, so the children are read.
+        A video gives its cover. The addresses are signed and expire, so they are
+        fetched when needed, never stored.
+        """
+        post = await self._graph_get(access_token, media_id, {
+            "fields": "id,caption,permalink,media_type,media_url,thumbnail_url,"
+                      "children{media_type,media_url,thumbnail_url}"})
+        items = (post.get("children") or {}).get("data") or [post]
+        post["images"] = [
+            url for item in items
+            if (url := item.get("thumbnail_url") if item.get("media_type") == "VIDEO"
+                else item.get("media_url"))]
+        return post
+
     async def list_comments(self, access_token: str, media_id: str, *,
                             limit: int = 25) -> list[dict]:
         """Comments on one post, with their replies."""

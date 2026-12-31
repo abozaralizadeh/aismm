@@ -7,6 +7,8 @@ Instagram offers lives here, because an account manager does more than post:
 * ``instagram_recent_posts``  — what is already on the feed, with captions and
   counts. Stops the agent repeating a post, and gives it its own back catalogue
   as context.
+* ``instagram_save_post_images``: saves the pictures of chosen posts as assets. It takes
+  post ids, not URLs: the signed URLs are ~550 characters and a model mistypes them.
 * ``instagram_comments`` / ``instagram_reply_to_comment`` /
   ``instagram_moderate_comment`` — read and answer the audience; hide or delete
   abuse.
@@ -36,6 +38,8 @@ from ..platforms import instagram
 from .registry import register_tool
 
 logger = logging.getLogger("aismm.tools.instagram")
+
+MAX_POST_IMAGES = 20                # one download each
 
 
 async def _instagram_context(state: dict):
@@ -99,6 +103,69 @@ def _make_recent_posts(state: dict):
         return await _with_context(state, call)
 
     return instagram_recent_posts
+
+
+async def save_post_images(state: dict, platform, token: str, pictures: list[str]) -> dict:
+    """Download chosen pictures of own posts (``"<post id>"`` or ``"<post id>:<n>"``)."""
+    from .browse_tool import perform_save_media  # lazy: pulls in the browser module
+
+    wanted = list(dict.fromkeys(p.strip() for p in pictures if (p or "").strip()))
+    posts: dict[str, dict] = {}
+    saved: list[dict] = []
+    for item in wanted[:MAX_POST_IMAGES]:
+        post_id, _, number = item.partition(":")
+        try:
+            position = int(number or 1)
+            if post_id not in posts:
+                posts[post_id] = await platform.media_images(token, post_id)
+        except instagram.RateLimited:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one bad id must not lose the rest
+            saved.append({"picture": item, "error": str(exc)})
+            continue
+        images = posts[post_id]["images"]
+        entry = {"picture": item, "pictures_in_post": len(images)}
+        if not 1 <= position <= len(images):
+            entry["error"] = f"this post has {len(images)} picture(s), there is no number {position}"
+        else:
+            result = await perform_save_media(state, images[position - 1])
+            if result.get("asset_path"):
+                entry["asset_path"] = result["asset_path"]
+            else:
+                entry["error"] = result.get("message") or result.get("error")
+        saved.append(entry)
+    result = {"pictures": saved,
+              "asset_paths": [s["asset_path"] for s in saved if s.get("asset_path")]}
+    if len(wanted) > MAX_POST_IMAGES:
+        result["not_saved"] = wanted[MAX_POST_IMAGES:]
+    return result
+
+
+def _make_save_post_images(state: dict):
+    if not _guard(state):
+        return None
+
+    @function_tool
+    async def instagram_save_post_images(pictures: list[str]) -> dict:
+        """Save pictures from this account's own posts, to reuse them in a new post or video.
+
+        Use this instead of opening instagram.com in the browser, which shows previews
+        and not the files.
+
+        Args:
+            pictures: Which pictures, in the order you want them back: the ``id`` of a post
+                from ``instagram_recent_posts`` for its first picture, or "id:2" for the
+                second picture of a carousel, "id:3" for the third. At most 20 per call.
+
+        Returns ``asset_paths`` in your order, ready for the generators and ``publish``,
+        and per picture its ``asset_path`` or ``error``.
+        """
+        async def call(platform, account, token):
+            return await save_post_images(state, platform, token, pictures)
+
+        return await _with_context(state, call)
+
+    return instagram_save_post_images
 
 
 def _make_comments(state: dict):
@@ -479,6 +546,7 @@ def _make_mentions(state: dict):
 
 
 register_tool("instagram_recent_posts", _make_recent_posts)
+register_tool("instagram_save_post_images", _make_save_post_images)
 register_tool("instagram_comments", _make_comments)
 register_tool("instagram_recent_comments", _make_recent_comments)
 register_tool("instagram_reply_to_comment", _make_reply)

@@ -86,6 +86,23 @@ def test_one_take_unless_the_scene_marks_its_cuts():
     assert clip_prompt.ONE_SHOT not in build_clip_prompt(cut)
 
 
+def test_a_cut_written_without_its_marker_is_marked_not_forbidden():
+    # From a real rehearsal: the scene asked for a cut and we added "no cuts" beside it.
+    scene = ("Pupu points to the board. At 00:06.000, cut to a close view of the paw. "
+             "At 00:10.500, the camera cuts to Pip.")
+    prompt = build_clip_prompt(scene)
+    assert "[Shot 2] At 00:06.000, the camera cuts to a close view" in prompt
+    assert "[Shot 3] At 00:10.500, the camera cuts to Pip" in prompt
+    assert clip_prompt.ONE_SHOT not in prompt
+    assert clip_prompt.late_cuts(scene, 8) == ["[Shot 3] at 00:10.500"]
+    # No time given: nothing to mark, but the cut is still not forbidden.
+    assert clip_prompt.ONE_SHOT not in build_clip_prompt("The camera tilts, then cuts to her face.")
+    # A line that only talks about cutting is no cut, and a marked scene is left alone.
+    assert clip_prompt.ONE_SHOT in build_clip_prompt("(S1) says: <d>[English] Cut to the chase</d>")
+    marked = "She walks. [Shot 2] At 00:05.000, the camera cuts to the door."
+    assert clip_prompt.mark_cuts(marked) == marked
+
+
 def test_no_invented_words_after_a_line_and_none_in_a_silent_clip():
     assert clip_prompt.ONLY_THESE_WORDS in build_clip_prompt(A)
     assert clip_prompt.NOBODY_SPEAKS in build_clip_prompt("She walks.")

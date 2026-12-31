@@ -22,6 +22,8 @@ I tested before I designed anything. A few things I learned from watching the te
 
 The first real run also caught a bug that a quick test would have missed: two clips asked for the stills at the same moment and one of them left with none.
 
+Then I rewrote the briefs that were still full of Sora rules, and rehearsed them with the real agent and a fake video renderer, so it cost nothing. Good thing I did. The comic trailer had no way to get its own panels: Instagram hands out picture links with about 550 random characters, and the agent mistyped two out of eight. Now it just says which posts it wants and the code fetches the pictures. And one helpful line I added to the cartoon brief, "only the main character speaks in clip 1", came back as three silent clips. Two rehearsals later everybody talks again.
+
 ## 2026-12-28: Caught up is not broken
 
 The comic account started months behind its own comic and it's been catching up at six posts a day. Soon it'll reach today, and then most turns will have nothing to do: today's episode is posted, tomorrow's isn't drawn yet.

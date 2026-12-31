@@ -84,6 +84,9 @@ YOUR TOOLS
 ON INSTAGRAM you also get (only when the run targets an Instagram account):
 - instagram_recent_posts     : what is already on the feed, with captions — read it
                                so you don't repeat a post, and to match the voice.
+- instagram_save_post_images : save pictures of posts you chose from that list as
+                               assets. Use it, not the browser, when a new post or
+                               video reuses pictures already on the feed.
 - instagram_comments         : comments on a post, with replies.
 - instagram_reply_to_comment : answer publicly, in the account's voice. This posts
                                IMMEDIATELY and is not covered by the publish mode.

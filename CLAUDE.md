@@ -968,6 +968,8 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
 - **What goes in a clip's prompt is in one file** ([tools/clip_prompt.py](aismm/tools/clip_prompt.py)),
   and each rule there comes from a test render. `[Shot 2] At 00:05.000, the camera cuts to ...` cuts
   on that frame, so cuts belong INSIDE long clips; no marker means we add "One continuous shot".
+  The agent often writes the cut without its marker ("At 00:06.000, cut to"), which put "no cuts"
+  next to a scene asking for one, so `mark_cuts` adds it.
   Lines are `<d>[Language] words</d>`, because plain double quotes mean on-screen text to this model;
   `tag_lines` converts quoted speech but leaves a sign reading "OPEN" alone. With room left after a
   line the model invents words, hence `ONLY_THESE_WORDS`; it is about words only, never music. Every
@@ -1484,6 +1486,11 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   the whole read failed. `account_insights` asks the totals and the series in separate calls, and a
   metric Graph newly refuses the same way (`_incompatible_metrics` parses the error) moves to the
   series call instead of failing. The tool reports a series by its NEWEST day.
+- **The agent never copies an Instagram media URL** (`instagram_save_post_images`, `save_post_images`).
+  The reel brief builds a trailer from panels already posted, but `instagram_recent_posts` returns no
+  pictures and the browser shows only previews, so its last run gave up. Handing out the URLs failed
+  too: they are signed, ~550 characters, and the model mistyped 2 of 8. So the tool takes post ids
+  (`"<id>:2"` for the second carousel picture), reads the children and saves the files itself.
 - **Instagram engagement tools** ([tools/instagram_tools.py](aismm/tools/instagram_tools.py)) return
   `None` from their factories unless the run targets an Instagram account, so other platforms aren't
   handed them. Reply/moderate act on the live account IMMEDIATELY — they are not behind

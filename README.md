@@ -1124,6 +1124,7 @@ words have to be in the image; the agent is told this.
 | Tool | What it's for |
 |---|---|
 | `instagram_recent_posts` | the existing feed with captions + like/comment counts — stops the agent repeating itself and lets it match its own voice |
+| `instagram_save_post_images` | saves pictures of chosen posts as assets (`"<id>"`, or `"<id>:2"` for the second one of a carousel), for example to build a reel from panels already posted |
 | `instagram_comments` | comments on a post, with replies |
 | `instagram_reply_to_comment` | answer publicly, in the account's voice |
 | `instagram_moderate_comment` | hide (preferred), unhide, or delete abuse/spam |

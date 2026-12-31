@@ -7,7 +7,8 @@ The rules here were measured on Fal MiniMax H3 Max (2026-12-31), not copied from
   cut can be, and a 15-second clip with three shots needs no consistency tricks at all:
   the cast cannot drift inside one render.
 * **Without a cut marker the model may still cut** when a scene lists several moves. A
-  scene with no marker therefore gets "One continuous shot, no cuts."
+  scene with no marker therefore gets "One continuous shot, no cuts." A cut the agent
+  wrote without its marker is given one (``mark_cuts``), so that rule never forbids it.
 * **Lines go in ``<d>[Language] ...</d>``** after a speaker with a stable ID, ``(S1)``.
   They come out word for word, in the right mouth, in Persian and Italian too. Plain
   double quotes are the model's notation for text ON SCREEN, so quoted speech is turned
@@ -32,6 +33,10 @@ _TAG = re.compile(r"<d>(.*?)</d>", re.I | re.S)
 _SPEAKER = re.compile(r"\((S\d{1,2})\)")
 _CUT = re.compile(r"\[\s*shot\s*\d+\s*\]", re.I)
 _CUT_AT = re.compile(r"\[\s*shot\s*(\d+)\s*\]\s*at\s*(\d{1,2}):(\d{1,2}(?:\.\d+)?)", re.I)
+# The same cut written without its marker ("At 00:06.000, cut to ..."), as the agent often does.
+_BARE_CUT_AT = re.compile(r"\bat\s+(\d{1,2}:\d{1,2}(?:\.\d+)?)\s*,?\s*(?:(?:the\s+)?camera\s+|we\s+)?"
+                          r"cuts?\s+to\b", re.I)
+_ASKS_FOR_CUT = re.compile(r"\bcuts?\s+(?:back\s+)?to\b", re.I)
 _QUOTED_LINE = re.compile(r"[\"“”«„]([^\"“”«»„\n]{2,})[\"“”»]")
 # Quoted words that belong to an OBJECT in the picture are not a line.
 _WRITTEN = re.compile(r"(?i)\b(sign|label|poster|page|screen|title[ds]?|written|reads?|reading|"
@@ -72,10 +77,27 @@ def speakers(scene: str) -> list[str]:
     return out
 
 
+def mark_cuts(scene: str) -> str:
+    """Give timed cuts their ``[Shot n]`` marker when the scene has none.
+
+    Without it a scene asking for a cut was sent beside "One continuous shot, no cuts".
+    """
+    if _CUT.search(scene or ""):
+        return scene
+    count = 1
+
+    def mark(match: re.Match) -> str:
+        nonlocal count
+        count += 1
+        return f"[Shot {count}] At {match.group(1)}, the camera cuts to"
+
+    return _BARE_CUT_AT.sub(mark, scene or "")
+
+
 def late_cuts(scene: str, seconds: float) -> list[str]:
     """Cuts placed at or past the end of the clip, which would simply never happen."""
     return [f"[Shot {number}] at {minutes}:{rest}"
-            for number, minutes, rest in _CUT_AT.findall(scene or "")
+            for number, minutes, rest in _CUT_AT.findall(mark_cuts(scene))
             if int(minutes) * 60 + float(rest) >= seconds]
 
 
@@ -85,11 +107,11 @@ def build_clip_prompt(scene: str, style: str = "", *, total: int = 1,
     """Style, what each picture is for, the rules, then the scene as written.
 
     ``pictures`` are the job descriptions of "Image 1", "Image 2", ... and "Audio 1", in
-    the order they are attached. The scene goes LAST and untouched, because the agent may
+    the order they are attached. The scene goes LAST and in its own words, because the agent may
     end it with the model's own sound and music paragraphs, and a rule placed after those
     would read as part of the music.
     """
-    scene = tag_lines(scene.strip())
+    scene = mark_cuts(tag_lines(scene.strip()))
     style = tag_lines(style.strip())
     parts = []
     if style:
@@ -103,7 +125,8 @@ def build_clip_prompt(scene: str, style: str = "", *, total: int = 1,
                      "it: this is the next moment, so do not restart or repeat the action.")
     elif opens_on_picture:
         parts.append("The clip opens on the first frame given. Animate it as the scene says.")
-    rules = [] if _CUT.search(scene) else [ONE_SHOT]
+    cuts = _CUT.search(scene) or _ASKS_FOR_CUT.search(_TAG.sub("", scene))
+    rules = [] if cuts else [ONE_SHOT]
     if _TAG.search(scene):
         rules.append(ONLY_THESE_WORDS)
     elif not has_spoken_line(f"{scene}\n{style}"):

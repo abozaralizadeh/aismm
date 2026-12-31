@@ -8,6 +8,7 @@ import json
 
 import httpx
 import pytest
+from agents.tool_context import ToolContext
 
 from aismm.models import Account, Instruction, PlatformName, PublishMode, Run
 from aismm.platforms.instagram import Instagram
@@ -234,7 +235,8 @@ def test_every_instagram_tool_is_registered():
     from aismm.tools.registry import registered_tool_names
 
     names = registered_tool_names()
-    for expected in ("instagram_recent_posts", "instagram_comments",
+    for expected in ("instagram_recent_posts", "instagram_save_post_images",
+                     "instagram_comments",
                      "instagram_recent_comments", "instagram_reply_to_comment",
                      "instagram_dms", "instagram_reply_to_dm",
                      "instagram_moderate_comment", "instagram_insights",
@@ -264,6 +266,56 @@ def test_recent_posts_requests_captions_and_counts(monkeypatch):
     assert posts[0]["caption"] == "hello"
     fields = requests[0].url.params["fields"]
     assert "caption" in fields and "like_count" in fields and "permalink" in fields
+
+
+def test_post_images_gives_every_carousel_item_in_order(monkeypatch):
+    def handler(request):
+        if request.url.path.endswith("/car"):
+            return httpx.Response(200, json={
+                "id": "car", "media_type": "CAROUSEL_ALBUM", "media_url": "https://c/1.jpg",
+                "children": {"data": [
+                    {"media_type": "IMAGE", "media_url": "https://c/1.jpg"},
+                    {"media_type": "VIDEO", "media_url": "https://c/2.mp4",
+                     "thumbnail_url": "https://c/2.jpg"},
+                    {"media_type": "IMAGE", "media_url": "https://c/3.jpg"}]}})
+        return httpx.Response(200, json={"id": "one", "media_type": "IMAGE",
+                                         "media_url": "https://c/9.jpg"})
+
+    carousel, _ = _call_platform(monkeypatch, handler, lambda p: p.media_images("tok", "car"))
+    single, _ = _call_platform(monkeypatch, handler, lambda p: p.media_images("tok", "one"))
+    assert carousel["images"] == ["https://c/1.jpg", "https://c/2.jpg", "https://c/3.jpg"]
+    assert single["images"] == ["https://c/9.jpg"]
+
+
+def test_saving_post_images_takes_ids_and_keeps_the_good_ones(monkeypatch, store, account):
+    from aismm.tools import browse_tool
+
+    calls = []
+
+    async def media_images(self, token, media_id):
+        calls.append(media_id)
+        if media_id == "bad":
+            raise RuntimeError("no such post")
+        return {"id": media_id, "images": [f"https://c/{media_id}-{n}.jpg" for n in (1, 2)]}
+
+    async def save(state, url):
+        return {"asset_path": "/assets/" + url.rsplit("/", 1)[1]}
+
+    monkeypatch.setattr(Instagram, "media_images", media_images)
+    monkeypatch.setattr(browse_tool, "perform_save_media", save)
+    tool = instagram_tools._make_save_post_images(_tool_state(store, account))
+    pictures = ["b:2", "bad", "a", "a", " ", "a:3", "a:x"] + [f"p{n}" for n in range(17)]
+    arguments = json.dumps({"pictures": pictures})
+    result = asyncio.run(tool.on_invoke_tool(
+        ToolContext(context=None, tool_name=tool.name, tool_call_id="1",
+                    tool_arguments=arguments), arguments))
+    assert result["asset_paths"][:3] == ["/assets/b-2.jpg", "/assets/a-1.jpg", "/assets/p0-1.jpg"]
+    assert "no such post" in result["pictures"][1]["error"]
+    assert "2 picture(s)" in result["pictures"][3]["error"]
+    assert result["pictures"][4]["error"]
+    assert len(result["pictures"]) == instagram_tools.MAX_POST_IMAGES
+    assert result["not_saved"] == ["p15", "p16"]
+    assert calls.count("a") == 1                       # one Graph read per post
 
 
 def test_comments_include_replies(monkeypatch):

@@ -2681,8 +2681,9 @@ TOOL_GROUPS: list[tuple[str, str, str, tuple[str, ...]]] = [
     ("Media", "Generating images and video.", "",
      ("generate_image", "generate_video", "plan_video", "create_video_sequence")),
     ("Instagram", "Reading the feed, comments and DMs.", "instagram",
-     ("instagram_recent_posts", "instagram_comments", "instagram_recent_comments",
-      "instagram_reply_to_comment", "instagram_dms", "instagram_reply_to_dm",
+     ("instagram_recent_posts", "instagram_save_post_images",
+      "instagram_comments", "instagram_recent_comments", "instagram_reply_to_comment",
+      "instagram_dms", "instagram_reply_to_dm",
       "instagram_moderate_comment", "instagram_insights",
       "instagram_publishing_limit", "instagram_profile", "instagram_mentions")),
     ("X (Twitter)", "Reading the timeline, replying and DMs. Every X call spends "
