@@ -219,3 +219,34 @@ def test_resume_clears_it(pair, monkeypatch):
     with application.test_client() as client:
         client.post(f"/instructions/{instruction.id}/resume")
     assert stuck.entry(store.get_account(account.id), instruction.id) == {}
+
+
+# --- reasons in another language (Comicbook Farsi, 2027-01-02) --------------------------- #
+
+PERSIAN = [
+    "نمی‌توانم متن دقیق فارسی پنل‌های ۵ و ۶ را بخوانم، بنابراین کاروسل را منتشر نکردم.",
+    "نمی‌توانم متن دقیق پنل‌های ۵ و ۶ را تأیید کنم، پس نمی‌توانم کاروسل را با اطمینان منتشر کنم.",
+    "پنل‌های ۵ و ۶ را نتوانستم دقیق رونویسی کنم، بنابراین کاروسل پنل‌های ۴ تا ۶ منتشر نشد.",
+]
+
+
+def test_persian_reasons_count_as_the_same_failure(pair):
+    assert stuck._words(PERSIAN[0]) >= {"پنل", "5", "6"}
+    assert stuck.same_reason(PERSIAN[0], PERSIAN[1])
+    assert not stuck.same_reason(PERSIAN[0], "اینستاگرام انتشار را رد کرد: سقف درخواست پر شده است.")
+    for reason in PERSIAN:
+        _fail(pair, reason)
+    instruction, account, store = pair
+    assert stuck.is_stuck(store.get_account(account.id), instruction.id)
+
+
+def test_many_failures_in_a_row_are_stuck_whatever_they_say(pair, caplog):
+    instruction, account, store = pair
+    reasons = ["alpha broke", "متن خوانده نشد", "gamma timeout", "پنل پیدا نشد", "delta gone",
+               "epsilon refused", "zeta lost"]
+    for i, reason in enumerate(reasons, 1):
+        _fail(pair, reason)
+        assert stuck.is_stuck(store.get_account(account.id), instruction.id) is (i >= stuck.ANY_STREAK)
+    assert caplog.text.count("NEEDS ATTENTION") == 1
+    stuck.record(store, instruction, store.get_account(account.id), "published")
+    assert not stuck.is_stuck(store.get_account(account.id), instruction.id)

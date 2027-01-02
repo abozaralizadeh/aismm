@@ -5,7 +5,7 @@
 
 {% if instruction and next_run and next_run.stuck %}
 <div class="flash flash-warning">
-  <strong>Needs attention: this instruction keeps failing for the same reason.</strong>
+  <strong>Needs attention: this instruction keeps failing.</strong>
   {% for s in next_run.stuck %}
     <div>{{ s.handle }}: {{ s.count }} failures in a row{% if s.since %} since
       {{ s.since.strftime('%Y-%m-%d %H:%M') }} UTC{% endif %}. Last reason: {{ s.reason }}</div>
@@ -467,7 +467,7 @@
               {% if instruction and next_run and next_run.at %}
                 <br><strong>Next run:</strong> {{ next_run.at.strftime('%Y-%m-%d %H:%M') }} UTC
                 {% if next_run.skipped and next_run.stuck_until %}
-                  <br><span class="muted">It keeps failing for the same reason, so scheduled
+                  <br><span class="muted">It keeps failing, so scheduled
                   fires before {{ next_run.stuck_until.strftime('%Y-%m-%d %H:%M') }} UTC are
                   skipped.</span>
                 {% elif next_run.skipped %}

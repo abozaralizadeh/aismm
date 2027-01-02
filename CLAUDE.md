@@ -1488,6 +1488,21 @@ answering — a liked comment can still get a reply. `x_like_post(post_id, like=
   keyed by instruction id, re-read before every write. `_next_run_info` mirrors the skip
   (`stuck_until`), same rule as the cooldown. Only a run that actually RAN is recorded; a fire the
   orchestrator skipped is no evidence either way.
+  **Reasons come in any language**: the words were matched with `[a-z0-9]+`, so Persian reasons had no
+  words and nine failures in a row never counted as one. Any alphabet works now, and since an English
+  and a Persian reason can never overlap, `ANY_STREAK` (6) failures in a row mark it stuck whatever
+  they say.
+- **`describe_image` READS text, and its token cap must leave room for THINKING**
+  ([agent/vision.py](aismm/agent/vision.py)). Comicbook Farsi failed nine runs in a row (2027-01-02):
+  `max_output_tokens` was 1200, a reasoning model's thinking counts towards it, and a panel with four
+  bubbles used 900 to 2400 before the first word. 65 of 187 looks died that way in four days. Now
+  8000, and one second try at 24000. Accuracy was measured against two panels read by eye: as is, 5
+  to 11 of 92 words wrong; enlarged 2x with `detail="original"`, 1 to 3. `high` downsamples, so
+  enlarging alone does nothing. `effort="low"` read just as well in a quarter of the time. A model
+  that refuses `original` gets the plain picture with `high` on the second try.
+  Text that stays unreadable is never a reason to fail: `state["unread_images"]` makes
+  `report_failure` defer once (`unread_nudged`), and the prompt and brief say to post the picture
+  with what could be read.
 - **A source item that is GONE is skipped, never waited for** (`browse_tool.perform_save_media` →
   `error="missing_at_source"`). A 404/410 is asked twice (`_GONE_ATTEMPTS`) and then reported as
   permanent, with `MISSING_ADVICE`: post what exists under the operator's grouping rules, put the

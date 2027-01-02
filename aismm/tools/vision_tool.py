@@ -113,8 +113,9 @@ async def perform_describe_image(target: str, question: str = "", *, model=None)
     except Exception as exc:  # noqa: BLE001
         logger.warning("describe_image failed for %s: %s", target, exc)
         return {"error": "vision_failed",
-                "message": (f"Could not describe the image: {type(exc).__name__}: {exc}. "
-                            f"Carry on without it, or report_failure if you cannot.")}
+                "message": (f"Could not describe the image: {type(exc).__name__}: {exc}. It was "
+                            f"already tried twice. The picture itself is fine. Carry on "
+                            f"without it, using what the page says about it.")}
 
     if not description:
         return {"error": "vision_failed",
@@ -157,8 +158,15 @@ def _make_describe_image(state: dict):
         This costs a model call, so use it when the surrounding text is not
         enough, not on every image you come across.
         """
-        return await perform_describe_image(asset_path_or_url, question,
-                                            model=state.get("model"))
+        result = await perform_describe_image(asset_path_or_url, question,
+                                              model=state.get("model"))
+        # Kept in code for report_failure: see perform_report_failure.
+        unread = state.setdefault("unread_images", [])
+        if result.get("error") == "vision_failed":
+            unread.append(asset_path_or_url)
+        elif asset_path_or_url in unread:
+            state["unread_images"] = [u for u in unread if u != asset_path_or_url]
+        return result
 
     return describe_image
 

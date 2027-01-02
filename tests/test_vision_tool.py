@@ -278,3 +278,98 @@ def test_the_prompt_forbids_inventing_acceptance_tests():
 
     assert "Do not\ninvent extra acceptance tests of your own OUTPUT" in p
     assert "let\nthe human looking at the approval queue decide" in p
+
+
+# --- reading text (Comicbook Farsi, nine failed runs in a row) ------------------------- #
+
+def _png(size=(1024, 1536), mode="RGB"):
+    import io
+
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new(mode, size).save(out, "PNG")
+    return out.getvalue()
+
+
+@pytest.fixture()
+def looks(monkeypatch):
+    """Stub the model call itself; ``answers`` are returned or raised in turn."""
+    from aismm.agent import vision
+    seen = {"calls": [], "answers": []}
+
+    async def look(prompt, **kw):
+        seen["calls"].append(kw)
+        answer = seen["answers"].pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(vision, "_look", look)
+    return seen
+
+
+def _describe(data=None):
+    from aismm.agent import vision
+    return asyncio.run(vision.describe_image(data or _png(), mime="image/png", question="text?"))
+
+
+CUT_OFF = RuntimeError("Responses stream ended with terminal event `response.incomplete`. "
+                       "incomplete_details=IncompleteDetails(reason='max_output_tokens').")
+
+
+def test_the_answer_has_room_for_the_thinking():
+    """The thinking alone was 2409 tokens on a real panel, and the cap was 1200."""
+    from aismm.agent import vision
+    assert vision._agent("any-model").model_settings.max_tokens >= 8000
+
+
+def test_a_cut_off_look_is_tried_again_with_more_room(looks):
+    looks["answers"] = [CUT_OFF, "متن"]
+    assert _describe() == "متن"
+    first, second = looks["calls"]
+    assert second["max_tokens"] > first["max_tokens"]
+    assert second["detail"] == "original" and second["picture"] == first["picture"]
+
+
+def test_an_empty_answer_is_tried_again_and_two_failures_raise(looks):
+    looks["answers"] = ["", "متن"]
+    assert _describe() == "متن"
+    looks["answers"] = [CUT_OFF, CUT_OFF]
+    with pytest.raises(RuntimeError):
+        _describe()
+
+
+def test_a_model_without_full_detail_gets_the_plain_picture(looks):
+    looks["answers"] = [RuntimeError("400 invalid value 'original' for detail"), "text"]
+    assert _describe() == "text"
+    assert looks["calls"][1]["detail"] == "high" and looks["calls"][1]["mime"] == "image/png"
+
+
+def test_a_picture_the_filter_refused_is_not_sent_again(looks):
+    looks["answers"] = [RuntimeError("incomplete: content_filter")]
+    with pytest.raises(RuntimeError):
+        _describe()
+    assert len(looks["calls"]) == 1
+
+
+@pytest.mark.parametrize("size, expected", [
+    ((1024, 1536), (2048, 3072)), ((1536, 1024), (3072, 2048)), ((2000, 3000), None),
+])
+def test_small_pictures_are_enlarged_for_reading(size, expected):
+    import io
+
+    from PIL import Image
+
+    from aismm.agent import vision
+    original = _png(size)
+    data, mime = vision.enlarge(original, "image/png")
+    if expected is None:
+        assert data == original and mime == "image/png"
+    else:
+        assert Image.open(io.BytesIO(data)).size == expected and mime == "image/jpeg"
+
+
+def test_enlarging_survives_transparency_and_rubbish():
+    from aismm.agent import vision
+    assert vision.enlarge(_png((300, 300), "RGBA"), "image/png")[1] == "image/jpeg"
+    assert vision.enlarge(b"rubbish", "image/png") == (b"rubbish", "image/png")

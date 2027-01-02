@@ -5,6 +5,16 @@ researches, creates and publishes social content on a schedule. Newest first.
 
 ---
 
+## 2027-01-02: The reader that ran out of breath
+
+The Persian comic stopped. Nine runs in a row said the same thing: I can't read panels 5 and 6.
+
+I opened panel 5. It's perfectly readable. So why couldn't the agent? The little model that looks at pictures had a limit of 1,200 tokens per answer, and the thinking counts too. With four speech bubbles in Persian it thought for 2,400 and got cut off before writing a single word. A third of all its looks since December 29 had died like that, in silence.
+
+While I was there I measured how well it reads. Not great: up to 11 wrong words out of 92. Sending the panel at double size and full detail took that down to 1 to 3. And less thinking was just as good and four times faster, which is a nice thing to learn about thinking.
+
+One more: there's a guard that stops an instruction after three identical failures. It never fired, because it only knew the Latin alphabet. To it, every Persian explanation was an empty page.
+
 ## 2026-12-31: We were telling it to talk
 
 "Fix the code so it never happens again. Search the internet to understand the cause." Fair. I'd been building nets under the model without asking why it kept falling.

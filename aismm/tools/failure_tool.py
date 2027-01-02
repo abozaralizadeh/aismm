@@ -47,6 +47,21 @@ async def perform_report_failure(state: dict, reason: str, details: str = "",
                     f"skipped, and advance your position past it. If nothing at all is "
                     f"left to post, update the memory the same way and call "
                     f"report_failure again: it will be recorded then.")}
+    unread = state.get("unread_images") or []
+    if unread and not state.get("unread_nudged") and not _published(state):
+        # Comicbook Farsi failed nine runs in a row with three good panels in hand, only
+        # because the text drawn inside them could not be read for the caption.
+        state["unread_nudged"] = True
+        logger.info("report_failure deferred once: %d picture(s) could not be read", len(unread))
+        return {"status": "not_recorded",
+                "message": (
+                    f"Not recorded yet. {len(unread)} picture(s) could not be READ, but the "
+                    f"pictures exist and followers can read them. If only the caption is "
+                    f"missing their text, publish them now and write the caption from what "
+                    f"you did read and what the page itself says, without mentioning the "
+                    f"problem and without inventing anything. If you cannot tell which "
+                    f"picture to post without reading it, call report_failure again and it "
+                    f"will be recorded.")}
     run = state["run"]
     store = state["store"]
     instruction = state["instruction"]

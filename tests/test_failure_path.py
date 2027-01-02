@@ -6,6 +6,7 @@ causes (the prompt demanded a publish, and the recovery nudge ordered one) plus 
 missing escape hatch (no way to say "I can't").
 """
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -159,3 +160,46 @@ def test_prompt_offers_report_failure_as_a_terminal_option():
 def test_prompt_no_longer_orders_an_unconditional_publish():
     """The old wording ('Always finish by calling publish') caused the bug."""
     assert "Always finish by calling publish" not in MANAGER_INSTRUCTIONS
+
+
+# --- a picture whose text could not be read (Comicbook Farsi) ---------------------------- #
+
+def _report(state):
+    return asyncio.run(perform_report_failure(state, "could not read panels 5 and 6"))
+
+
+def test_unreadable_text_is_sent_back_once_to_post_the_picture(run_state):
+    run_state["unread_images"] = ["/assets/5.png"]
+    first = _report(run_state)
+    assert first["status"] == "not_recorded" and "publish them" in first["message"]
+    assert _report(run_state)["status"] == "failed", "the agent may still insist"
+
+
+def test_the_reader_tells_report_failure_what_it_could_not_read(monkeypatch):
+    import json
+
+    from agents.tool_context import ToolContext
+
+    from aismm.tools import vision_tool
+    answers = [{"error": "vision_failed", "message": "x"}, {"description": "ok"},
+               {"error": "cannot_read", "message": "404"}]
+
+    async def look(*_a, **_k):
+        return answers.pop(0)
+
+    monkeypatch.setattr(vision_tool, "perform_describe_image", look)
+    monkeypatch.setattr(vision_tool, "settings", SimpleNamespace(
+        llm=SimpleNamespace(azure_api_key="k", apim_subscription_key="")))
+    state = {}
+    tool = vision_tool._make_describe_image(state)
+
+    def call():
+        args = json.dumps({"asset_path_or_url": "/a/5.png", "question": ""})
+        ctx = ToolContext(context=None, tool_name="describe_image", tool_call_id="1",
+                          tool_arguments=args)
+        asyncio.run(tool.on_invoke_tool(ctx, args))
+        return state["unread_images"]
+
+    assert call() == ["/a/5.png"]
+    assert call() == [], "read on a later try"
+    assert call() == [], "a missing file is another problem"

@@ -27,12 +27,16 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger("aismm.stuck")
 
 META_KEY = "stuck_runs"
 STREAK = 3
+# Failures in a row whatever the reasons say. Word overlap cannot match an English reason
+# with a Persian one, and the agent switches between them.
+ANY_STREAK = 6
 PROBE_SECONDS = 24 * 3600
 # Two reasons with at least this share of their content words in common are the
 # same failure told twice. Measured on the live runs: every pair of the 34 real
@@ -54,6 +58,8 @@ _STOPWORDS = frozenset("""
 a an and are as at be because been but by can cannot could did do does for from had
 has have i if in into is it its no not of on or so still that the then this to was
 were will with without yet would required original because cannot so
+را از به در با که این آن برای هم یا اما پس شد شده نشد است نیست بود های می نمی بنابراین
+il lo la gli le un una di da in con per che non del della dei è sono
 """.split())
 
 
@@ -72,7 +78,11 @@ def _parse(value) -> datetime | None:
 
 
 def _words(text: str) -> set[str]:
-    words = (_SYNONYMS.get(w, w) for w in re.findall(r"[a-z0-9]+", (text or "").lower()))
+    # Any alphabet: with a-z only, every Persian reason had no words at all, so nine of them
+    # in a row never counted as the same failure. NFKC folds letter variants, int() digits.
+    plain = unicodedata.normalize("NFKC", text or "").lower().replace("ي", "ی").replace("ك", "ک")
+    words = (str(int(w)) if w.isdecimal() else _SYNONYMS.get(w, w)
+             for w in re.findall(r"[^\W_]+", plain))
     return {w for w in words if w not in _STOPWORDS and (len(w) > 2 or w.isdigit())}
 
 
@@ -97,8 +107,13 @@ def entry(account, instruction_id: str) -> dict:
     return dict(((account.meta or {}).get(META_KEY) or {}).get(instruction_id) or {})
 
 
+def _stuck(current: dict) -> bool:
+    return (int(current.get("count") or 0) >= STREAK
+            or int(current.get("failures") or 0) >= ANY_STREAK)
+
+
 def is_stuck(account, instruction_id: str) -> bool:
-    return int(entry(account, instruction_id).get("count") or 0) >= STREAK
+    return _stuck(entry(account, instruction_id))
 
 
 def _save(store, account, instruction_id: str, value: dict | None) -> None:
@@ -137,26 +152,29 @@ def record(store, instruction, account, status: str, reason: str = "", *,
                     logger.warning("RESUMED: '%s' on %s ran cleanly (%s) after %d failures "
                                    "in a row. Back on its normal schedule.",
                                    instruction.name, _who(account), status,
-                                   current.get("count", 0))
+                                   current.get("failures") or current.get("count", 0))
                 _save(store, account, instruction.id, None)
             return {}
 
         reason = (reason or "").strip()[:_REASON_CHARS] or "no reason given"
+        failures = int(current.get("failures") or current.get("count") or 0) + 1
         if current and same_reason(current.get("reason", ""), reason):
             current["count"] = int(current.get("count") or 0) + 1
             current["last_reason"] = reason
         else:
             current = {"count": 1, "reason": reason, "last_reason": reason,
-                       "since": now.isoformat(), "alerted_at": ""}
+                       "since": current.get("since") or now.isoformat(),
+                       "alerted_at": current.get("alerted_at", "") if _stuck(current) else ""}
+        current["failures"] = failures
         current["last_at"] = now.isoformat()
         current["fingerprint"] = fingerprint(instruction, note)
-        if current["count"] >= STREAK and not current.get("alerted_at"):
+        if _stuck(current) and not current.get("alerted_at"):
             current["alerted_at"] = now.isoformat()
             logger.error(
-                "NEEDS ATTENTION: '%s' on %s failed %d times in a row for the same reason: "
+                "NEEDS ATTENTION: '%s' on %s failed %d times in a row. Last reason: "
                 "%s. Scheduled runs are now skipped except one try every %dh; it resumes "
                 "by itself when a run succeeds or the brief or note is edited. Run now "
-                "always runs.", instruction.name, _who(account), current["count"], reason,
+                "always runs.", instruction.name, _who(account), failures, reason,
                 PROBE_SECONDS // 3600)
         _save(store, account, instruction.id, current)
         return current
@@ -169,14 +187,14 @@ def record(store, instruction, account, status: str, reason: str = "", *,
 def skip_reason(instruction, account, *, note: str = "", now: datetime | None = None) -> str:
     """Why a SCHEDULED fire should not run, or "" when it should."""
     current = entry(account, instruction.id)
-    if int(current.get("count") or 0) < STREAK:
+    if not _stuck(current):
         return ""
     if current.get("fingerprint") and current["fingerprint"] != fingerprint(instruction, note):
         return ""                                    # the operator changed something: try it
     due = probe_at(account, instruction.id)
     if due is None or (now or _now()) >= due:
         return ""                                    # the daily probe
-    return (f"failed {current.get('count')} times in a row for the same reason "
+    return (f"failed {current.get('failures') or current.get('count')} times in a row "
             f"({current.get('last_reason') or current.get('reason')}); next try "
             f"{due.strftime('%Y-%m-%d %H:%M')} UTC")
 
@@ -199,9 +217,9 @@ def attention(accounts, instruction_id: str) -> list[dict]:
     out = []
     for account in accounts:
         current = entry(account, instruction_id)
-        if int(current.get("count") or 0) >= STREAK:
+        if _stuck(current):
             out.append({"handle": _who(account), "account_id": account.id,
-                        "count": current.get("count"),
+                        "count": current.get("failures") or current.get("count"),
                         "reason": current.get("last_reason") or current.get("reason", ""),
                         "since": _parse(current.get("since")),
                         "probe_at": probe_at(account, instruction_id)})

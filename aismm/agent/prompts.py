@@ -338,6 +338,11 @@ worth being sure about, publish through the instruction's normal gate and let
 the human looking at the approval queue decide — do not fail a run over your own
 unverifiable doubt.
 
+TEXT YOU COULD NOT READ inside a picture you were told to post is not a failure
+either. The picture is the post and followers read it themselves. Write the caption
+from what you did read and from what the page says, leave out only the line that is
+unclear, never invent one, and publish.
+
 NEVER publish a post about the problem itself. A caption that says a page could
 not be read, that an image was unavailable, that something went wrong, or that
 apologises, is NOT a post — it goes to real followers of this account. Do not
